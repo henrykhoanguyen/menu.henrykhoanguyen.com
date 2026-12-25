@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import HouseholdCard from '$lib/components/HouseholdCard.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import {
 		DEFAULT_THEME,
@@ -54,3 +56,7 @@
 		{/each}
 	</div>
 </fieldset>
+
+{#if page.data.user}
+	<HouseholdCard user={page.data.user} />
+{/if}

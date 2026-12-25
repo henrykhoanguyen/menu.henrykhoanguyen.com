@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+export const AUTH_STATE = 'tests/e2e/.auth/member.json';
+
 export default defineConfig({
 	testDir: 'tests/e2e',
 	forbidOnly: !!process.env.CI,
@@ -9,9 +11,19 @@ export default defineConfig({
 		baseURL: 'http://localhost:4173',
 		trace: 'on-first-retry'
 	},
-	projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+	projects: [
+		// Signs in (or sets up the household on a fresh database) once.
+		{ name: 'setup', testMatch: /auth\.setup\.ts/ },
+		{
+			name: 'chromium',
+			use: { ...devices['Desktop Chrome'], storageState: AUTH_STATE },
+			dependencies: ['setup']
+		}
+	],
 	webServer: {
-		command: 'npm run build && npm run preview -- --port 4173',
+		// `vite preview` emulates the D1 binding with local state in .wrangler/,
+		// so apply the migrations there first.
+		command: 'npm run build && npm run db:migrate:local && npm run preview -- --port 4173',
 		port: 4173,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000

@@ -3,8 +3,14 @@ declare global {
 	namespace App {
 		// interface Error {}
 		interface Locals {
-			/** Set by the auth hook (T3); null when signed out. */
-			user: { id: string; householdId: string; name: string } | null;
+			/** Set by the auth hook from the mynu_session cookie; null when signed out. */
+			user: {
+				id: string;
+				householdId: string;
+				name: string;
+				email: string;
+				role: 'owner' | 'member';
+			} | null;
 		}
 		// interface PageData {}
 		// interface PageState {}
