@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { dev } from '$app/environment';
 	import { invalidateAll } from '$app/navigation';
-	import { page } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import BottomNav from '$lib/components/BottomNav.svelte';
 	import { sync } from '$lib/stores/sync.svelte';
 	import '../app.css';
@@ -15,12 +15,18 @@
 	);
 
 	onMount(() => {
+		// A hydration marker, so end-to-end tests wait for it instead of retrying taps.
+		document.documentElement.dataset.hydrated = '';
 		// The dev server rebuilds constantly; a service worker would serve stale pages.
 		if (!dev && 'serviceWorker' in navigator) {
 			navigator.serviceWorker.register('/sw.js').catch(() => {});
 		}
-		// Another member changed something: refetch whatever this page shows.
-		return sync.onChange(() => invalidateAll());
+		// Another member changed something: refetch whatever this page shows,
+		// unless a navigation is already in flight (which loads fresh data and
+		// would otherwise be cancelled by invalidateAll).
+		return sync.onChange(() => {
+			if (!navigating.to) void invalidateAll();
+		});
 	});
 
 	$effect(() => {

@@ -201,7 +201,7 @@
 				<select
 					value={tag}
 					onchange={(e) => setTag(e.currentTarget.value)}
-					class="min-h-touch w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink hover:border-muted focus:border-accent focus:outline-none"
+					class="min-h-touch w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink hover:border-muted focus:border-accent"
 					aria-label="Ingredient"
 				>
 					<option value="">Any ingredient</option>
@@ -323,7 +323,7 @@
 								{#each MEAL_SLOTS as option (option)}
 									<label
 										class={[
-											'flex min-h-touch cursor-pointer items-center justify-center rounded-xl border bg-surface px-2 text-sm transition-colors duration-150',
+											'flex min-h-touch cursor-pointer items-center justify-center rounded-xl border bg-surface px-2 text-sm transition-colors duration-150 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
 											slot === option
 												? 'border-accent font-semibold text-ink'
 												: 'border-line text-ink hover:border-muted'

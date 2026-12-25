@@ -37,7 +37,7 @@ export const THEMES: Record<ThemeId, Theme> = {
 			ink: '#2B241E',
 			muted: '#6F6358',
 			line: '#E8DED1',
-			accent: '#C86446',
+			accent: '#B35237',
 			'accent-ink': '#FFFDF9',
 			sage: '#7C9070'
 		}

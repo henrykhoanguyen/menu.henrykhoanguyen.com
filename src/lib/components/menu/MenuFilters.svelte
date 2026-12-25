@@ -93,7 +93,7 @@
 					filters.q = text;
 				}
 			}}
-			class="min-h-12 w-full rounded-full border border-line bg-surface pr-12 pl-11 text-base text-ink caret-accent placeholder:text-muted hover:border-muted focus:border-accent focus:outline-none [&::-webkit-search-cancel-button]:appearance-none"
+			class="min-h-12 w-full rounded-full border border-line bg-surface pr-12 pl-11 text-base text-ink caret-accent placeholder:text-muted hover:border-muted focus:border-accent [&::-webkit-search-cancel-button]:appearance-none"
 		/>
 		{#if text}
 			<button
@@ -205,7 +205,7 @@
 					const value = e.currentTarget.value;
 					if (isMenuSort(value)) filters.sort = value;
 				}}
-				class="min-h-touch rounded-xl border border-line bg-surface px-3 text-sm font-medium text-ink hover:border-muted focus:border-accent focus:outline-none"
+				class="min-h-touch rounded-xl border border-line bg-surface px-3 text-sm font-medium text-ink hover:border-muted focus:border-accent"
 			>
 				{#each SORT_OPTIONS as option (option.value)}
 					<option value={option.value}>{option.label}</option>

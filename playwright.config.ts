@@ -2,6 +2,11 @@ import { defineConfig, devices } from '@playwright/test';
 
 export const AUTH_STATE = 'tests/e2e/.auth/member.json';
 
+export const MOBILE = { width: 390, height: 844 };
+export const DESKTOP = { width: 1280, height: 800 };
+
+const desktopChrome = devices['Desktop Chrome'];
+
 export default defineConfig({
 	testDir: 'tests/e2e',
 	forbidOnly: !!process.env.CI,
@@ -14,10 +19,33 @@ export default defineConfig({
 	projects: [
 		// Signs in (or sets up the household on a fresh database) once.
 		{ name: 'setup', testMatch: /auth\.setup\.ts/ },
+		// Every flow runs on a phone and on a desktop browser.
 		{
-			name: 'chromium',
-			use: { ...devices['Desktop Chrome'], storageState: AUTH_STATE },
+			name: 'mobile',
+			testIgnore: /household\.spec\.ts/,
+			use: {
+				...desktopChrome,
+				viewport: MOBILE,
+				isMobile: true,
+				hasTouch: true,
+				storageState: AUTH_STATE
+			},
 			dependencies: ['setup']
+		},
+		{
+			name: 'desktop',
+			testIgnore: /household\.spec\.ts/,
+			use: { ...desktopChrome, viewport: DESKTOP, storageState: AUTH_STATE },
+			dependencies: ['setup']
+		},
+		// Household-wide settings (week start, name) are shared by every test, so
+		// the specs that change them run one at a time, covering both viewports.
+		{
+			name: 'household',
+			testMatch: /household\.spec\.ts/,
+			use: { ...desktopChrome, storageState: AUTH_STATE },
+			dependencies: ['setup'],
+			fullyParallel: false
 		}
 	],
 	webServer: {

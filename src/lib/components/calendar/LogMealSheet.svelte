@@ -265,7 +265,7 @@
 					max={maxDate}
 					required
 					aria-describedby="{uid}-date-hint"
-					class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink focus:border-accent focus:outline-none"
+					class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink focus:border-accent"
 				/>
 				<p id="{uid}-date-hint" class="text-xs text-muted">
 					Plan up to {formatShortDate(maxDate, today)}, or log any day before.
@@ -278,7 +278,7 @@
 					{#each MEAL_SLOTS as option (option)}
 						<label
 							class={[
-								'flex min-h-10 cursor-pointer items-center justify-center rounded-lg text-sm transition-colors duration-150',
+								'flex min-h-touch cursor-pointer items-center justify-center rounded-lg text-sm transition-colors duration-150 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
 								slot === option
 									? 'bg-surface font-semibold text-ink shadow-plate ring-1 ring-accent'
 									: 'text-muted hover:text-ink'
@@ -299,7 +299,7 @@
 						bind:value={query}
 						placeholder="Search your menu"
 						aria-label="Search dishes"
-						class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink placeholder:text-muted focus:border-accent focus:outline-none"
+						class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink placeholder:text-muted focus:border-accent"
 					/>
 				{/if}
 				<div
@@ -309,7 +309,7 @@
 				>
 					<label
 						class={[
-							'flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 py-1.5',
+							'flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 py-1.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
 							dishId === null ? 'border-accent' : 'border-transparent hover:border-line'
 						]}
 					>
@@ -334,7 +334,7 @@
 					{#each filtered as dish (dish.id)}
 						<label
 							class={[
-								'flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 py-1.5',
+								'flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 py-1.5 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
 								dishId === dish.id ? 'border-accent' : 'border-transparent hover:border-line'
 							]}
 						>
@@ -374,7 +374,7 @@
 					maxlength={1000}
 					rows="2"
 					placeholder={dishId ? 'Extra chilli, made by Sam…' : 'What did you eat?'}
-					class="min-h-touch w-full resize-y rounded-xl border border-line bg-bg px-3.5 py-2.5 text-base leading-relaxed text-ink placeholder:text-muted focus:border-accent focus:outline-none"
+					class="min-h-touch w-full resize-y rounded-xl border border-line bg-bg px-3.5 py-2.5 text-base leading-relaxed text-ink placeholder:text-muted focus:border-accent"
 				></textarea>
 			</div>
 

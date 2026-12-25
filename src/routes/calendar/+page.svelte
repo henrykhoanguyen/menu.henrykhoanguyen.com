@@ -115,7 +115,7 @@
 	}
 
 	const segment = (active: boolean) => [
-		'min-h-10 rounded-lg px-3 text-sm transition-colors duration-150 ease-settle',
+		'min-h-touch rounded-lg px-3 text-sm transition-colors duration-150 ease-settle',
 		active
 			? 'bg-surface font-semibold text-ink shadow-plate ring-1 ring-accent'
 			: 'text-muted hover:text-ink'

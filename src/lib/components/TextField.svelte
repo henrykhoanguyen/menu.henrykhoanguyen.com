@@ -19,7 +19,7 @@
 		{name}
 		bind:value
 		aria-describedby={hint ? `${fieldId}-hint` : undefined}
-		class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink caret-accent transition-colors duration-150 ease-settle placeholder:text-muted hover:border-muted focus:border-accent focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:opacity-60"
+		class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink caret-accent transition-colors duration-150 ease-settle placeholder:text-muted hover:border-muted focus:border-accent disabled:opacity-60"
 		{...rest}
 	/>
 	{#if hint}

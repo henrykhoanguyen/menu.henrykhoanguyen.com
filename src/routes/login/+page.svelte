@@ -1,39 +1,35 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
-	import { api } from '$lib/api';
+	import { fromAction } from 'svelte/attachments';
+	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import AuthShell from '$lib/components/AuthShell.svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
 	import TextField from '$lib/components/TextField.svelte';
 
-	let { data } = $props();
+	let { data, form } = $props();
 
 	let householdName = $state('');
 	let name = $state('');
-	let email = $state('');
+	// Seeded once from a no-JS failed post; the field owns it after that.
+	// svelte-ignore state_referenced_locally
+	let email = $state(form?.email ?? '');
 	let password = $state('');
 	let busy = $state(false);
-	let error = $state<string | null>(null);
+
+	type Payload = Record<string, unknown> | undefined;
+
+	// Posts to the page's form action; before hydration the browser does the same.
+	const submitting: SubmitFunction<Payload, Payload> = () => {
+		busy = true;
+		return async ({ update }) => {
+			// Keep what was typed; a redirect navigates away anyway.
+			await update({ reset: false });
+			busy = false;
+		};
+	};
 
 	const setup = $derived(data.needsSetup);
-
-	async function submit(event: SubmitEvent) {
-		event.preventDefault();
-		busy = true;
-		error = null;
-		const result = setup
-			? await api('/api/auth/setup', {
-					method: 'POST',
-					body: { householdName, name, email, password }
-				})
-			: await api('/api/auth/login', { method: 'POST', body: { email, password } });
-		if (result.ok) {
-			await goto(resolve('/'), { invalidateAll: true });
-			return;
-		}
-		busy = false;
-		error = result.error;
-	}
+	const error = $derived(busy ? null : (form?.error ?? null));
 </script>
 
 <AuthShell
@@ -45,7 +41,12 @@
 	{#if !data.available}
 		<FormAlert message="Mynu can't reach its database right now. Try again soon." />
 	{:else}
-		<form class="grid gap-4" onsubmit={submit} aria-busy={busy}>
+		<form
+			method="POST"
+			class="grid gap-4"
+			aria-busy={busy}
+			{@attach fromAction(enhance, () => submitting)}
+		>
 			{#if setup}
 				<TextField
 					label="Household name"

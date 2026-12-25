@@ -180,7 +180,7 @@
 					{#each THEME_IDS as id (id)}
 						<label
 							class={[
-								'flex min-h-touch cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-center transition-colors duration-150',
+								'flex min-h-touch cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-center transition-colors duration-150 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
 								theme === id ? 'border-accent font-semibold' : 'border-line hover:border-muted'
 							]}
 						>

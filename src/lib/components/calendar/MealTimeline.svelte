@@ -98,7 +98,7 @@
 						dish: dishFilter,
 						slot: (e.currentTarget.value || null) as MealSlot | null
 					})}
-				class="min-h-touch w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none"
+				class="min-h-touch w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:border-accent"
 			>
 				<option value="">All meals</option>
 				{#each MEAL_SLOTS as slot (slot)}
@@ -111,7 +111,7 @@
 			<select
 				value={dishFilter ?? ''}
 				onchange={(e) => onfilter({ dish: e.currentTarget.value || null, slot: slotFilter })}
-				class="min-h-touch w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none"
+				class="min-h-touch w-full rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:border-accent"
 			>
 				<option value="">All dishes</option>
 				{#each dishes as dish (dish.id)}
@@ -139,7 +139,12 @@
 					<h3 id="diary-{day.date}" class="flex items-baseline gap-2 px-1">
 						<span class="font-display text-lg text-ink">{formatDayHeading(day.date, today)}</span>
 						{#if day.date === today}
-							<span class="text-xs font-medium tracking-[0.14em] text-sage uppercase">Today</span>
+							<!-- Sage is too light for text on linen; it marks the dot, muted carries the word. -->
+							<span
+								class="inline-flex items-center gap-1.5 text-xs font-medium tracking-[0.14em] text-muted uppercase"
+							>
+								<span class="size-1.5 rounded-full bg-sage" aria-hidden="true"></span>Today
+							</span>
 						{/if}
 					</h3>
 					<div class="mt-2 divide-y divide-line rounded-card bg-surface px-4 shadow-plate">

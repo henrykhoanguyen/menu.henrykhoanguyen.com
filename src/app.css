@@ -13,7 +13,7 @@
 	--color-ink: #2b241e;
 	--color-muted: #6f6358;
 	--color-line: #e8ded1;
-	--color-accent: #c86446;
+	--color-accent: #b35237;
 	--color-accent-ink: #fffdf9;
 	--color-sage: #7c9070;
 	--shadow-plate: 0 1px 0 rgb(43 36 30 / 0.04), 0 8px 24px -12px rgb(43 36 30 / 0.18);
@@ -91,7 +91,9 @@
 		*::before,
 		*::after {
 			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
 			transition-duration: 0.01ms !important;
+			scroll-behavior: auto !important;
 		}
 	}
 }

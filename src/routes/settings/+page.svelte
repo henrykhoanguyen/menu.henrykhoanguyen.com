@@ -37,7 +37,7 @@
 		{#each THEME_IDS as id (id)}
 			<label
 				class={[
-					'flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 transition-colors duration-150',
+					'flex min-h-touch cursor-pointer items-center gap-3 rounded-xl border px-3 transition-colors duration-150 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent',
 					selected === id ? 'border-accent' : 'border-line'
 				]}
 			>

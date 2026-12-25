@@ -1,13 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { E2E_OWNER } from './fixtures';
-
-test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+import { gotoReady, token } from './helpers';
 
 test.describe('signed out', () => {
 	test.use({ storageState: { cookies: [], origins: [] } });
 
 	test('app pages redirect to the sign-in form', async ({ page }) => {
-		for (const path of ['/', '/calendar', '/pick', '/settings']) {
+		for (const path of ['/', '/calendar', '/pick', '/settings', '/recap']) {
 			await page.goto(path);
 			await expect(page).toHaveURL('/login');
 		}
@@ -22,17 +21,41 @@ test.describe('signed out', () => {
 		}
 	});
 
+	// No hydration wait on purpose: the form posts to a server action, so a tap
+	// that lands before the page hydrates signs in the same way.
 	test('a wrong password shows an error, the right one signs in', async ({ page }) => {
 		await page.goto('/login');
 		await page.getByLabel('Email').fill(E2E_OWNER.email);
 		await page.getByLabel('Password').fill('not-the-password');
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await expect(page.getByRole('alert')).toContainText("don't match");
+		await expect(page).toHaveURL('/login');
+		await expect(page.getByLabel('Email')).toHaveValue(E2E_OWNER.email);
 
 		await page.getByLabel('Password').fill(E2E_OWNER.password);
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await expect(page).toHaveURL('/');
 		await expect(page.getByRole('heading', { level: 1, name: 'Mynu' })).toBeVisible();
+	});
+
+	test.describe('without JavaScript', () => {
+		test.use({ javaScriptEnabled: false });
+
+		test('the sign-in form still works and never puts the password in the URL', async ({
+			page
+		}) => {
+			await page.goto('/login');
+			await page.getByLabel('Email').fill(E2E_OWNER.email);
+			await page.getByLabel('Password').fill('still-not-it');
+			await page.getByRole('button', { name: 'Sign in' }).click();
+			await expect(page.getByRole('alert')).toContainText("don't match");
+			expect(page.url()).not.toContain('still-not-it');
+
+			await page.getByLabel('Password').fill(E2E_OWNER.password);
+			await page.getByRole('button', { name: 'Sign in' }).click();
+			await expect(page).toHaveURL('/');
+			await expect(page.getByRole('heading', { level: 1, name: 'Mynu' })).toBeVisible();
+		});
 	});
 
 	test('a bad invite link explains itself', async ({ page }) => {
@@ -42,14 +65,14 @@ test.describe('signed out', () => {
 });
 
 test('an invite link creates a member who lands on the menu', async ({ page, browser }) => {
-	await page.goto('/settings');
+	await gotoReady(page, '/settings');
 	await page.getByRole('button', { name: 'Invite someone' }).click();
 	const link = await page.getByLabel(/Send this link/).inputValue();
 	expect(link).toMatch(/\/invite\/[A-Za-z0-9_-]{43}$/);
 
 	const guest = await browser.newContext({
 		storageState: { cookies: [], origins: [] },
-		viewport: { width: 390, height: 844 }
+		viewport: page.viewportSize()
 	});
 	const guestPage = await guest.newPage();
 	await guestPage.goto(link);
@@ -57,10 +80,11 @@ test('an invite link creates a member who lands on the menu', async ({ page, bro
 		guestPage.getByRole('heading', { name: `Join ${E2E_OWNER.householdName}` })
 	).toBeVisible();
 	await guestPage.getByLabel('Your name').fill('Sam');
-	await guestPage.getByLabel('Email').fill(`sam-${Date.now()}@mynu.test`);
+	await guestPage.getByLabel('Email').fill(`sam-${token()}@mynu.test`);
 	await guestPage.getByLabel('Password').fill('sam-cooks-too');
 	await guestPage.getByRole('button', { name: 'Join household' }).click();
 	await expect(guestPage).toHaveURL('/');
+	await expect(guestPage.getByRole('heading', { level: 1, name: 'Mynu' })).toBeVisible();
 
 	// The link worked once; a second visit is turned away.
 	const again = await browser.newContext({ storageState: { cookies: [], origins: [] } });

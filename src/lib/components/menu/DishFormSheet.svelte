@@ -311,7 +311,7 @@
 	}
 
 	const field =
-		'w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink caret-accent transition-colors duration-150 ease-settle placeholder:text-muted hover:border-muted focus:border-accent focus:outline-none disabled:opacity-60';
+		'w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink caret-accent transition-colors duration-150 ease-settle placeholder:text-muted hover:border-muted focus:border-accent disabled:opacity-60';
 	const iconButton =
 		'grid size-11 shrink-0 place-items-center rounded-xl text-muted transition-colors duration-150 hover:bg-bg hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent';
 	const quietButton =

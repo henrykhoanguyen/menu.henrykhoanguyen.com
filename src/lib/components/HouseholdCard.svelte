@@ -145,7 +145,7 @@
 					bind:value={draftName}
 					maxlength={NAME_MAX}
 					autocomplete="off"
-					class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 font-display text-lg text-ink caret-accent hover:border-muted focus:border-accent focus:outline-none"
+					class="min-h-touch w-full rounded-xl border border-line bg-bg px-3.5 font-display text-lg text-ink caret-accent hover:border-muted focus:border-accent"
 				/>
 				<FormAlert message={nameError} />
 				<div class="flex justify-end gap-2">
@@ -269,7 +269,7 @@
 					readonly
 					value={link}
 					onfocus={(e) => e.currentTarget.select()}
-					class="min-h-touch w-full truncate rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:border-accent focus:outline-none"
+					class="min-h-touch w-full truncate rounded-xl border border-line bg-surface px-3 text-sm text-ink focus:border-accent"
 				/>
 				<button
 					type="button"

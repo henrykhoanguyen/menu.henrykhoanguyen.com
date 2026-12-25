@@ -41,7 +41,7 @@ describe('themes', () => {
 			bg: '#FBF7F0',
 			surface: '#FFFDF9',
 			ink: '#2B241E',
-			accent: '#C86446',
+			accent: '#B35237',
 			sage: '#7C9070'
 		});
 		expect(THEMES.dark.tokens).toMatchObject({
@@ -65,9 +65,14 @@ describe('themes', () => {
 		}
 	});
 
-	it.each(THEME_IDS)('%s accent buttons are readable', (id) => {
-		const { accent, 'accent-ink': accentInk } = THEMES[id].tokens;
-		expect(contrast(accent, accentInk)).toBeGreaterThanOrEqual(3);
+	// Accent carries small text (button labels, the active tab, inline links),
+	// so it needs the full 4.5:1, not the large-text 3:1.
+	it.each(THEME_IDS)('%s accent buttons and accent text are readable (WCAG AA)', (id) => {
+		const { accent, 'accent-ink': accentInk, bg, surface } = THEMES[id].tokens;
+		expect(contrast(accent, accentInk)).toBeGreaterThanOrEqual(4.5);
+		for (const ground of [bg, surface]) {
+			expect(contrast(accent, ground)).toBeGreaterThanOrEqual(4.5);
+		}
 	});
 
 	it('the manifest colors match the default background', () => {
@@ -76,6 +81,13 @@ describe('themes', () => {
 		);
 		expect(manifest.theme_color).toBe(THEMES[DEFAULT_THEME].tokens.bg);
 		expect(manifest.background_color).toBe(THEMES[DEFAULT_THEME].tokens.bg);
+	});
+
+	it('the pre-paint script in app.html uses each theme background for theme-color', () => {
+		const html = readFileSync(new URL('../app.html', import.meta.url), 'utf8');
+		for (const id of THEME_IDS) {
+			expect(html).toContain(`${id}: '${THEMES[id].tokens.bg}'`);
+		}
 	});
 
 	it('isThemeId rejects unknown values', () => {

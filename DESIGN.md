@@ -7,7 +7,8 @@ colors:
   warm-ink: '#2B241E'
   warm-muted: '#6F6358'
   warm-line: '#E8DED1'
-  terracotta: '#C86446'
+  terracotta: '#B35237'
+  terracotta-glaze: '#C86446'
   sage: '#7C9070'
   kiln-bg: '#1B1815'
   kiln-surface: '#26221E'
@@ -120,15 +121,18 @@ contrast drops below AA. Tailwind utilities read them: `bg-bg`, `bg-surface`,
 | `ink`        | #2B241E                | #F2ECE4   | #111111              |
 | `muted`      | #6F6358                | #B3A89C   | #555555              |
 | `line`       | #E8DED1                | #3A342E   | #DDDDDD              |
-| `accent`     | #C86446                | #D97859   | #111111              |
+| `accent`     | #B35237                | #D97859   | #111111              |
 | `accent-ink` | #FFFDF9                | #1B1815   | #FFFFFF              |
 | `sage`       | #7C9070                | #9CB08F   | #555555              |
 
 ### Primary
 
-- **Terracotta** (#C86446; Dark Kiln #D97859): the glaze on the plate rim. Primary
+- **Terracotta** (#B35237; Dark Kiln #D97859): the glaze on the plate rim. Primary
   actions, the active nav tab, focus rings, selected states. One terracotta
-  element per view should draw the eye; the rest are quiet.
+  element per view should draw the eye; the rest are quiet. The UI accent is
+  fired a shade deeper than the decorative glaze (#C86446, used only for plate
+  rims and the app icon) so it carries small text at WCAG AA (4.5:1) on `bg`,
+  `surface` and as a button fill under `accent-ink`.
 
 ### Secondary
 
