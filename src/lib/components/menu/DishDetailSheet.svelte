@@ -1,7 +1,8 @@
 <script lang="ts">
 	// One dish, readable at arm's length: plate, history, tags, notes, steps,
-	// links and step photos, with Edit and a two-step Delete.
+	// links and step photos, with Share, Edit and a two-step Delete.
 	import FormAlert from '$lib/components/FormAlert.svelte';
+	import ShareCardSheet from '$lib/components/ShareCardSheet.svelte';
 	import {
 		deleteDish,
 		updateDish,
@@ -26,7 +27,8 @@
 		dish: Dish | DishDetail | null;
 		open: boolean;
 		onclose: () => void;
-		onedit: () => void;
+		/** Omit to hide the Edit button. */
+		onedit?: () => void;
 		ondeleted: (id: string) => void;
 		onchanged: (dish: DishDetail) => void;
 		ontag: (tag: string) => void;
@@ -36,6 +38,7 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let viewing = $state<Photo | null>(null);
+	let sharing = $state(false);
 
 	const photos = $derived(dish && 'photos' in dish ? dish.photos : []);
 	const stepPhotos = $derived(photos.filter((p) => p.kind === 'dish_step'));
@@ -51,6 +54,7 @@
 			busy = false;
 			error = null;
 			viewing = null;
+			sharing = false;
 		}
 	});
 
@@ -336,17 +340,46 @@
 						>
 							Delete
 						</button>
-						<button
-							type="button"
-							onclick={onedit}
-							disabled={!loaded}
-							class="inline-flex min-h-touch items-center rounded-full bg-accent px-6 text-sm font-semibold text-accent-ink transition-transform duration-150 ease-settle active:scale-[0.97] disabled:cursor-progress disabled:opacity-70"
-						>
-							Edit dish
-						</button>
+						<div class="flex items-center gap-2">
+							<button
+								type="button"
+								onclick={() => (sharing = true)}
+								class="inline-flex min-h-touch items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold text-ink transition-colors duration-150 hover:border-muted"
+							>
+								<svg
+									viewBox="0 0 24 24"
+									class="size-4"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="1.8"
+									stroke-linecap="round"
+									stroke-linejoin="round"
+									aria-hidden="true"
+								>
+									<path d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
+								</svg>
+								Share
+							</button>
+							{#if onedit}
+								<button
+									type="button"
+									onclick={onedit}
+									disabled={!loaded}
+									class="inline-flex min-h-touch items-center rounded-full bg-accent px-6 text-sm font-semibold text-accent-ink transition-transform duration-150 ease-settle active:scale-[0.97] disabled:cursor-progress disabled:opacity-70"
+								>
+									Edit dish
+								</button>
+							{/if}
+						</div>
 					</div>
 				{/if}
 			</div>
 		</article>
 	{/if}
 </Sheet>
+
+<ShareCardSheet
+	open={open && sharing && dish !== null}
+	card={dish ? { kind: 'dish', dish } : null}
+	onclose={() => (sharing = false)}
+/>

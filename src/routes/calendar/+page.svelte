@@ -122,7 +122,27 @@
 	];
 </script>
 
-<PageHeader title="Calendar" eyebrow="Meal log" />
+<div class="flex items-end justify-between gap-3">
+	<PageHeader title="Calendar" eyebrow="Meal log" />
+	<a
+		href={resolve('/recap')}
+		class="mb-4 inline-flex min-h-touch shrink-0 items-center gap-1 rounded-full px-3 text-sm font-medium text-muted transition-colors duration-150 hover:text-ink"
+	>
+		Recap
+		<svg
+			viewBox="0 0 24 24"
+			class="size-4"
+			fill="none"
+			stroke="currentColor"
+			stroke-width="1.8"
+			stroke-linecap="round"
+			stroke-linejoin="round"
+			aria-hidden="true"
+		>
+			<path d="m9 6 6 6-6 6" />
+		</svg>
+	</a>
+</div>
 
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
 	<div

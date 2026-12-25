@@ -7,6 +7,32 @@ import { bumpHouseholdSyncVersion } from './sync';
 
 export const HOUSEHOLD_NAME_MAX = 80;
 
+export type HouseholdMember = { id: string; name: string; role: 'owner' | 'member' };
+export type HouseholdWithMembers = Household & { members: HouseholdMember[] };
+
+/** Everyone in the household, earliest to join first. Emails stay private. */
+export async function listMembers(db: D1Database, householdId: string): Promise<HouseholdMember[]> {
+	const { results } = await db
+		.prepare(
+			`SELECT id, name, role FROM users WHERE household_id = ?
+			 ORDER BY created_at ASC, rowid ASC`
+		)
+		.bind(householdId)
+		.all<HouseholdMember>();
+	return results.map(({ id, name, role }) => ({ id, name, role }));
+}
+
+export async function getHouseholdWithMembers(
+	db: D1Database,
+	householdId: string
+): Promise<HouseholdWithMembers | null> {
+	const [household, members] = await Promise.all([
+		getHousehold(db, householdId),
+		listMembers(db, householdId)
+	]);
+	return household ? { ...household, members } : null;
+}
+
 export async function updateHousehold(
 	db: D1Database,
 	user: SessionUser,

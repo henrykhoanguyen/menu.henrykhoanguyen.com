@@ -444,7 +444,8 @@ describe('/api/household', () => {
 			id: me.user.householdId,
 			name: "Henry's household",
 			weekStart: 'mon',
-			syncVersion: 1
+			syncVersion: 1,
+			members: [{ id: me.user.id, name: 'Henry', role: 'owner' }]
 		});
 	});
 

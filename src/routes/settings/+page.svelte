@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import HouseholdCard from '$lib/components/HouseholdCard.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
@@ -11,6 +12,9 @@
 		currentTheme,
 		type ThemeId
 	} from '$lib/theme';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
 
 	let selected = $state<ThemeId>(DEFAULT_THEME);
 
@@ -58,5 +62,35 @@
 </fieldset>
 
 {#if page.data.user}
-	<HouseholdCard user={page.data.user} />
+	<HouseholdCard user={page.data.user} household={data.household} />
 {/if}
+
+<a
+	href={resolve('/recap')}
+	class="group mt-3 flex min-h-touch items-center gap-4 rounded-card bg-surface p-4 shadow-plate transition-colors duration-150"
+>
+	<span
+		class="grid size-12 shrink-0 place-items-center rounded-full border-4 border-accent bg-bg"
+		aria-hidden="true"
+	>
+		<span class="size-4 rounded-full bg-sage/60"></span>
+	</span>
+	<span class="min-w-0 flex-1">
+		<span class="block text-xs font-medium tracking-[0.14em] text-muted uppercase">
+			Annual recap
+		</span>
+		<span class="block font-display text-lg text-ink">View your year at the table</span>
+	</span>
+	<svg
+		viewBox="0 0 24 24"
+		class="size-5 shrink-0 text-muted transition-transform duration-150 ease-settle group-hover:translate-x-0.5 group-hover:text-ink"
+		fill="none"
+		stroke="currentColor"
+		stroke-width="1.8"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+		aria-hidden="true"
+	>
+		<path d="m9 6 6 6-6 6" />
+	</svg>
+</a>

@@ -6,6 +6,7 @@
 	// effects below refetch the filtered view and the open dish.
 	import { invalidateAll } from '$app/navigation';
 	import PageHeader from '$lib/components/PageHeader.svelte';
+	import ShareCardSheet from '$lib/components/ShareCardSheet.svelte';
 	import { getDish, listDishes, type Dish, type DishDetail } from '$lib/client/dishes';
 	import DishCard from '$lib/components/menu/DishCard.svelte';
 	import DishDetailSheet from '$lib/components/menu/DishDetailSheet.svelte';
@@ -125,6 +126,10 @@
 		await invalidateAll();
 	}
 
+	// --- Share the menu ---------------------------------------------------------------
+
+	let sharingMenu = $state(false);
+
 	function filterByTag(tag: string) {
 		closeDetail();
 		filters = { ...EMPTY_FILTERS, sort: filters.sort, tag };
@@ -224,7 +229,37 @@
 			{/each}
 		</ul>
 	{/if}
+
+	{#if dishes.length > 0}
+		<div class="mt-8 flex justify-center">
+			<button
+				type="button"
+				onclick={() => (sharingMenu = true)}
+				class="inline-flex min-h-touch items-center gap-2 rounded-full border border-line bg-surface px-5 text-sm font-semibold text-ink transition-colors duration-150 hover:border-muted"
+			>
+				<svg
+					viewBox="0 0 24 24"
+					class="size-4"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.8"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" />
+				</svg>
+				Share menu
+			</button>
+		</div>
+	{/if}
 {/if}
+
+<ShareCardSheet
+	open={sharingMenu}
+	card={{ kind: 'menu', dishes: data.dishes, householdName: data.householdName }}
+	onclose={() => (sharingMenu = false)}
+/>
 
 <DishDetailSheet
 	dish={openDish}

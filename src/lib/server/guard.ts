@@ -10,7 +10,7 @@ const PUBLIC_API_PATHS = new Set([
 ]);
 
 /** Pages that need a signed-in household member, besides `/`. */
-const APP_PAGES = ['/calendar', '/pick', '/settings'];
+const APP_PAGES = ['/calendar', '/pick', '/recap', '/settings'];
 
 export const isApi = (pathname: string) => pathname === '/api' || pathname.startsWith('/api/');
 

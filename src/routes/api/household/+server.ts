@@ -1,13 +1,13 @@
 import { json, type RequestHandler } from '@sveltejs/kit';
-import { getHousehold, readJsonBody } from '$lib/server/auth';
+import { readJsonBody } from '$lib/server/auth';
 import { dbUnavailable, getDb, respond, unauthorized } from '$lib/server/http';
-import { updateHousehold } from '$lib/server/household';
+import { getHouseholdWithMembers, updateHousehold } from '$lib/server/household';
 
 export const GET: RequestHandler = async ({ platform, locals }) => {
 	const db = getDb(platform);
 	if (!db) return dbUnavailable();
 	if (!locals.user) return unauthorized();
-	const household = await getHousehold(db, locals.user.householdId);
+	const household = await getHouseholdWithMembers(db, locals.user.householdId);
 	return household ? json(household) : unauthorized();
 };
 
