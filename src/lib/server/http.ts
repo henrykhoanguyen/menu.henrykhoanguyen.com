@@ -12,7 +12,13 @@ export function getDb(platform: App.Platform | undefined): D1Database | null {
 	return platform?.env?.DB ?? null;
 }
 
+/** The R2 photo bucket, or null when the binding is missing. */
+export function getBucket(platform: App.Platform | undefined): R2Bucket | null {
+	return platform?.env?.PHOTOS ?? null;
+}
+
 export const dbUnavailable = () => apiError(503, 'The database is not available right now.');
+export const storageUnavailable = () => apiError(503, 'Photo storage is not available right now.');
 export const unauthorized = () => apiError(401, 'Sign in to continue.');
 
 /** Turns a failed Result into its JSON error, or a successful one via `onOk`. */

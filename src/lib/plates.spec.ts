@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+import {
+	DEFAULT_PLATE,
+	DEFAULT_PLATE_ID,
+	PLATES,
+	PLATE_FINISHES,
+	PLATE_SHAPES,
+	WELL_RATIO,
+	getPlate,
+	isValidPlateShape,
+	isValidPlateStyle,
+	plateOutline,
+	plateSpeckles
+} from './plates';
+
+const HEX = /^#[0-9A-F]{6}$/i;
+
+describe('plate catalog', () => {
+	it('has at least 14 plates with unique ids', () => {
+		const ids = PLATES.map((p) => p.id);
+		expect(ids.length).toBeGreaterThanOrEqual(14);
+		expect(new Set(ids).size).toBe(ids.length);
+		for (const id of ids) expect(id).toMatch(/^[a-z]+(-[a-z]+)*$/);
+	});
+
+	it('uses only known shapes and finishes, and covers all of them', () => {
+		for (const plate of PLATES) {
+			expect(PLATE_SHAPES).toContain(plate.shape);
+			expect(PLATE_FINISHES).toContain(plate.finish);
+		}
+		expect(new Set(PLATES.map((p) => p.shape))).toEqual(new Set(PLATE_SHAPES));
+		expect(new Set(PLATES.map((p) => p.finish))).toEqual(new Set(PLATE_FINISHES));
+	});
+
+	it('gives every plate valid hex glaze colours and a name', () => {
+		for (const plate of PLATES) {
+			expect(plate.name.trim()).not.toBe('');
+			for (const colour of [plate.glaze, plate.rim, plate.accent]) expect(colour).toMatch(HEX);
+			if (plate.speckle !== undefined) expect(plate.speckle).toMatch(HEX);
+		}
+	});
+
+	it('validates ids and shapes', () => {
+		expect(isValidPlateStyle('sage-coupe')).toBe(true);
+		expect(isValidPlateStyle('nope')).toBe(false);
+		expect(isValidPlateStyle(42)).toBe(false);
+		expect(isValidPlateShape('bowl')).toBe(true);
+		expect(isValidPlateShape('triangle')).toBe(false);
+	});
+
+	it('falls back to the default plate for unknown or missing ids', () => {
+		expect(DEFAULT_PLATE_ID).toBe(PLATES[0].id);
+		expect(getPlate('honey-bowl').id).toBe('honey-bowl');
+		expect(getPlate('nope')).toBe(DEFAULT_PLATE);
+		expect(getPlate(null)).toBe(DEFAULT_PLATE);
+		expect(getPlate(undefined)).toBe(DEFAULT_PLATE);
+	});
+});
+
+describe('plate geometry', () => {
+	it('draws a closed outline inside the viewBox for every shape', () => {
+		for (const shape of PLATE_SHAPES) {
+			const d = plateOutline(shape, 46);
+			expect(d).toMatch(/^M[\d.]+ [\d.]+(L[\d.]+ [\d.]+)+Z$/);
+			const numbers = d.match(/[\d.]+/g)!.map(Number);
+			for (const n of numbers) {
+				expect(n).toBeGreaterThanOrEqual(0);
+				expect(n).toBeLessThanOrEqual(100);
+			}
+			expect(WELL_RATIO[shape]).toBeGreaterThan(0.5);
+			expect(WELL_RATIO[shape]).toBeLessThan(1);
+		}
+	});
+
+	it('places speckles deterministically per plate', () => {
+		const a = plateSpeckles('speckled-oat');
+		expect(a).toEqual(plateSpeckles('speckled-oat'));
+		expect(a).not.toEqual(plateSpeckles('ash-bowl'));
+		for (const s of a) expect(Math.hypot(s.x - 50, s.y - 50)).toBeLessThanOrEqual(34.01);
+	});
+});

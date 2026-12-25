@@ -18,8 +18,12 @@ export type Role = SessionUser['role'];
 
 export type Result<T> = { ok: true; value: T } | { ok: false; status: number; message: string };
 
-const ok = <T>(value: T): Result<T> => ({ ok: true, value });
-const fail = (status: number, message: string): Result<never> => ({ ok: false, status, message });
+export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
+export const fail = (status: number, message: string): Result<never> => ({
+	ok: false,
+	status,
+	message
+});
 
 type UserRow = { id: string; household_id: string; name: string; email: string; role: Role };
 
