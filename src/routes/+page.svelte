@@ -70,6 +70,7 @@
 
 	let openId = $state<string | null>(null);
 	let detail = $state<DishDetail | null>(null);
+	let detailSeq = 0;
 	const openDish = $derived.by(() => {
 		if (!openId) return null;
 		if (detail?.id === openId) return detail;
@@ -80,8 +81,9 @@
 		const id = openId;
 		void data.dishes; // a sync refresh reloads the open dish too
 		if (!id) return;
+		const seq = ++detailSeq;
 		void getDish(id).then((result) => {
-			if (openId !== id) return;
+			if (seq !== detailSeq || openId !== id) return;
 			if (result.ok) detail = result.data;
 			else if (result.status === 404) closeDetail();
 		});
@@ -93,6 +95,7 @@
 	}
 
 	function closeDetail() {
+		detailSeq++;
 		openId = null;
 		detail = null;
 	}
@@ -114,6 +117,7 @@
 	}
 
 	async function onsaved(dish: DishDetail) {
+		detailSeq++;
 		formOpen = false;
 		formDish = null;
 		detail = dish;

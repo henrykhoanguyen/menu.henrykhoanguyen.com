@@ -11,6 +11,11 @@ export default defineConfig({
 	testDir: 'tests/e2e',
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,
+	workers: process.env.CI ? 2 : undefined,
+	timeout: process.env.CI ? 60_000 : 30_000,
+	expect: {
+		timeout: process.env.CI ? 10_000 : 5_000
+	},
 	reporter: process.env.CI ? 'list' : 'html',
 	use: {
 		baseURL: 'http://localhost:4173',

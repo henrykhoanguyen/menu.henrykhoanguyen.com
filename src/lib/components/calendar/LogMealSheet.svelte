@@ -36,7 +36,7 @@
 		today: string;
 		maxDate: string;
 		onclose: (changed: boolean) => void;
-		onsaved: () => void;
+		onsaved: () => void | Promise<void>;
 	} = $props();
 
 	type Pending = { key: string; blob: Blob; url: string; width: number; height: number };
@@ -197,8 +197,9 @@
 			}
 			dropPending(item.key);
 		}
+		await onsaved();
+		changed = false;
 		busy = false;
-		onsaved();
 		close();
 	}
 
@@ -206,13 +207,15 @@
 		if (!savedMeal) return;
 		busy = true;
 		const result = await api(`/api/meals/${savedMeal.id}`, { method: 'DELETE' });
-		busy = false;
 		if (!result.ok) {
+			busy = false;
 			error = result.error;
 			confirmingDelete = false;
 			return;
 		}
-		onsaved();
+		await onsaved();
+		changed = false;
+		busy = false;
 		close();
 	}
 </script>

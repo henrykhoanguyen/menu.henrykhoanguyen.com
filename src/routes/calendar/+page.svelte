@@ -248,6 +248,6 @@
 		{today}
 		{maxDate}
 		onclose={closeSheet}
-		onsaved={() => void invalidateAll()}
+		onsaved={() => invalidateAll()}
 	/>
 {/if}
