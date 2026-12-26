@@ -1,0 +1,265 @@
+name: Deploy
+
+# Manual Cloudflare Workers + D1 deploy of menu.henrykhoanguyen.com. Started
+# from the Forgejo UI or by the cicd-approver bot (Dry run / Deploy buttons on
+# the queue-deploy notice). The default mode is a dry run that mutates nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit on main to deploy (7-40 hex chars; empty = main head)
+        type: string
+        required: false
+        default: ''
+      mode:
+        description: dry-run checks everything without deploying
+        type: choice
+        options: [dry-run, deploy]
+        default: dry-run
+
+# Deploys queue up; never cancel one halfway through a migration.
+concurrency:
+  group: cf-deploy-menu
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Resolve links
+        shell: bash
+        env:
+          SERVER_URL: ${{ github.server_url }}
+          LINK_BASE_RAW: ${{ vars.FORGEJO_LINK_URL }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # Human-facing links use FORGEJO_LINK_URL (e.g. the Tailscale
+          # address) when it looks like a URL, else the server URL.
+          base=$LINK_BASE_RAW
+          case $base in
+            *[[:space:]]*) base=$SERVER_URL ;;
+            http://* | https://*) base=${base%/} ;;
+            *) base=$SERVER_URL ;;
+          esac
+          echo "RUN_URL=$base/$GITHUB_REPOSITORY/actions/runs/$RUN_NUMBER" >> "$GITHUB_ENV"
+
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::deploys only run from refs/heads/main (got $GITHUB_REF)"
+          exit 1
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve commit and mode
+        shell: bash
+        env:
+          INPUT_SHA: ${{ github.event.inputs.sha }}
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          set -euo pipefail
+          # Only the exact word "deploy" deploys; anything else is a dry run.
+          case $INPUT_MODE in
+            deploy) dry_run=0 ;;
+            *) dry_run=1 ;;
+          esac
+          echo "Mode: ${INPUT_MODE:-<empty>} (dry run: $dry_run)"
+
+          if ! git rev-parse --verify --quiet origin/main >/dev/null; then
+            echo "::error::origin/main is not available in the checkout"
+            exit 1
+          fi
+          if [ -z "$INPUT_SHA" ]; then
+            sha=$(git rev-parse origin/main)
+          else
+            if ! [[ $INPUT_SHA =~ ^[0-9a-f]{7,40}$ ]]; then
+              echo "::error::sha must be 7-40 lowercase hex characters"
+              exit 1
+            fi
+            if ! sha=$(git rev-parse --verify --quiet "${INPUT_SHA}^{commit}"); then
+              echo "::error::sha $INPUT_SHA does not resolve to a commit"
+              exit 1
+            fi
+          fi
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::commit $sha is not on origin/main"
+            exit 1
+          fi
+          git checkout --detach "$sha"
+          {
+            echo "DRY_RUN_FLAG=$dry_run"
+            echo "TARGET_SHA=$sha"
+            echo "SHORT_SHA=${sha:0:7}"
+          } >> "$GITHUB_ENV"
+          echo "Target: $sha"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Ensure jq
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v jq >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y --no-install-recommends jq
+          fi
+          jq --version
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      # Tokens go to curl through a config on stdin, never argv or the log.
+      - name: Mark deploy pending
+        if: env.DRY_RUN_FLAG == '0'
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API_URL: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/statuses
+        run: |
+          set -euo pipefail
+          body=$(jq -n --arg url "$RUN_URL" --arg d "Deploying $SHORT_SHA" \
+            '{state: "pending", context: "deploy/nas", description: $d, target_url: $url}')
+          printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" |
+            curl -sS --fail-with-body --max-time 30 -K - -o /tmp/deploy-status-resp \
+              -H "Content-Type: application/json" --data "$body" "$API_URL/$TARGET_SHA"
+          echo "deploy/nas = pending on $TARGET_SHA"
+
+      # Always exits 0 and records DEPLOY_RC so the status and notification
+      # steps below still run; the last step fails the job if needed.
+      - name: Deploy
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SMOKE_URL: https://menu.henrykhoanguyen.com/api/auth/status
+        run: |
+          set -uo pipefail
+          has_token=false; [ -n "$CLOUDFLARE_API_TOKEN" ] && has_token=true
+          has_account=false; [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && has_account=true
+          echo "CLOUDFLARE_API_TOKEN set: $has_token"
+          echo "CLOUDFLARE_ACCOUNT_ID set: $has_account"
+
+          (
+            set -euo pipefail
+            if [ "$DRY_RUN_FLAG" != 0 ]; then
+              npx wrangler deploy --dry-run
+              if [ "$has_token" = true ] && [ "$has_account" = true ]; then
+                # Read-only: proves the API token reaches the remote D1.
+                npx wrangler d1 migrations list DB --remote
+              else
+                echo "Cloudflare secrets missing; skipping remote D1 check"
+              fi
+              exit 0
+            fi
+
+            if [ "$has_token" != true ] || [ "$has_account" != true ]; then
+              echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are required to deploy"
+              exit 1
+            fi
+            CI=true npx wrangler d1 migrations apply DB --remote --force
+            npx wrangler deploy
+
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              code=$(curl -sS --max-time 15 -o /tmp/smoke-resp -w '%{http_code}' "$SMOKE_URL" || true)
+              if [ "$code" = 200 ] && jq -e 'type == "object"' /tmp/smoke-resp >/dev/null 2>&1; then
+                echo "Smoke check passed (attempt $attempt)"
+                exit 0
+              fi
+              echo "Smoke check attempt $attempt: HTTP ${code:-none}"
+              sleep 6
+            done
+            echo "::error::smoke check failed: $SMOKE_URL"
+            exit 1
+          )
+          rc=$?
+          echo "DEPLOY_RC=$rc" >> "$GITHUB_ENV"
+          echo "Deploy exit code: $rc"
+          exit 0
+
+      - name: Mark deploy result
+        if: always() && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API_URL: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/statuses
+        run: |
+          set -uo pipefail
+          if [ "${DRY_RUN_FLAG:-1}" != 0 ]; then
+            echo "Dry run; deploy/nas unchanged"
+            exit 0
+          fi
+          if [ -z "${TARGET_SHA:-}" ]; then
+            echo "No target commit; deploy/nas unchanged"
+            exit 0
+          fi
+          if [ "${DEPLOY_RC:-}" = 0 ]; then
+            state=success; desc="Deployed $SHORT_SHA"
+          else
+            state=failure; desc="Deploy of $SHORT_SHA failed"
+          fi
+          body=$(jq -n --arg s "$state" --arg url "$RUN_URL" --arg d "$desc" \
+            '{state: $s, context: "deploy/nas", description: $d, target_url: $url}') || exit 1
+          if printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" |
+            curl -sS --fail-with-body --max-time 30 -K - -o /tmp/deploy-status-resp \
+              -H "Content-Type: application/json" --data "$body" "$API_URL/$TARGET_SHA"; then
+            echo "deploy/nas = $state on $TARGET_SHA"
+          else
+            echo "::error::failed to set deploy/nas status"
+            exit 1
+          fi
+
+      # Best effort: a missing secret or a Telegram error only logs.
+      - name: Notify Telegram
+        if: always() && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -uo pipefail
+          if [ "${DRY_RUN_FLAG:-1}" != 0 ]; then
+            echo "Dry run; no Telegram notification"
+            exit 0
+          fi
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Telegram secrets missing; skipping notification"
+            exit 0
+          fi
+          if [ "${DEPLOY_RC:-}" = 0 ]; then
+            result="deployed"
+          else
+            result="deploy FAILED"
+          fi
+          text=$(printf '%s: %s %s\nhttps://menu.henrykhoanguyen.com\n%s' \
+            "$GITHUB_REPOSITORY" "$result" "${SHORT_SHA:-unknown}" "${RUN_URL:-}")
+          body=$(jq -n --arg chat "$TELEGRAM_CHAT_ID" --arg text "$text" \
+            '{chat_id: $chat, text: $text, disable_web_page_preview: true}') || exit 0
+          if printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TELEGRAM_BOT_TOKEN" |
+            curl -sS --fail-with-body --max-time 30 -K - -o /tmp/deploy-notify-resp \
+              -H "Content-Type: application/json" --data "$body" 2>/dev/null; then
+            echo "Telegram notification sent"
+          else
+            echo "::warning::Telegram notification failed"
+            jq -r '.description // empty' /tmp/deploy-notify-resp 2>/dev/null || true
+          fi
+          exit 0
+
+      - name: Report result
+        if: always()
+        shell: bash
+        run: |
+          if [ -n "${DEPLOY_RC:-}" ] && [ "$DEPLOY_RC" != 0 ]; then
+            echo "::error::deploy failed with exit code $DEPLOY_RC"
+            exit "$DEPLOY_RC"
+          fi

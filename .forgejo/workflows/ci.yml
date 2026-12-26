@@ -185,3 +185,140 @@ jobs:
             echo "::warning::failed to set telegram/notice status"
           fi
           exit 0
+
+  # A green push to main marks deploy/nas pending and posts a Telegram notice
+  # with Dry run / Deploy / Deny buttons for the cicd-approver bot, which
+  # dispatches deploy.yml. The callback data carries this repo's key, "menu".
+  queue-deploy:
+    needs: [check, e2e]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Resolve links
+        shell: bash
+        env:
+          SERVER_URL: ${{ github.server_url }}
+          LINK_BASE_RAW: ${{ vars.FORGEJO_LINK_URL }}
+        run: |
+          set -euo pipefail
+          base=$LINK_BASE_RAW
+          case $base in
+            *[[:space:]]*) base=$SERVER_URL ;;
+            http://* | https://*) base=${base%/} ;;
+            *) base=$SERVER_URL ;;
+          esac
+          echo "DEPLOY_URL=$base/$GITHUB_REPOSITORY/actions?workflow=deploy.yml" >> "$GITHUB_ENV"
+
+      - name: Ensure jq
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v jq >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y --no-install-recommends jq
+          fi
+          jq --version
+
+      # The token goes to curl through a config on stdin, never argv.
+      - name: Mark deploy pending
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATUS_URL: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/statuses/${{ github.sha }}
+        run: |
+          set -euo pipefail
+          body=$(jq -n --arg url "$DEPLOY_URL" \
+            '{state: "pending", context: "deploy/nas", description: "Waiting for manual deploy", target_url: $url}')
+          printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" |
+            curl -sS --fail-with-body --max-time 30 -K - -o /tmp/deploy-status-resp \
+              -H "Content-Type: application/json" --data "$body" "$STATUS_URL"
+          echo "deploy/nas = pending on $GITHUB_SHA"
+
+      - name: Notify Telegram
+        shell: bash
+        env:
+          DEPLOY_BOT_TOKEN: ${{ secrets.DEPLOY_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -uo pipefail
+          if [ -z "${DEPLOY_BOT_TOKEN}" ]; then
+            echo "DEPLOY_BOT_TOKEN is empty; skipping deploy notice"
+            exit 0
+          fi
+          if [ -z "${TELEGRAM_CHAT_ID}" ]; then
+            echo "::warning::TELEGRAM_CHAT_ID is empty; skipping deploy notice"
+            exit 0
+          fi
+          if ! [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning::unexpected commit sha; skipping deploy notice"
+            exit 0
+          fi
+          subject=${COMMIT_MESSAGE%%$'\n'*}
+          text=$(printf '%s: main %s ready to deploy\n%s\nCI: green' \
+            "$GITHUB_REPOSITORY" "${GITHUB_SHA:0:7}" "$subject")
+          # Plain text (no parse_mode). Buttons must match the approver's
+          # deploy notice keyboard for "menu". $link=false drops the URL
+          # button, which Telegram may reject for a private address, and puts
+          # the link in the text instead.
+          send() {
+            local body
+            body=$(jq -n \
+              --arg chat "$TELEGRAM_CHAT_ID" --arg text "$text" --arg url "$DEPLOY_URL" \
+              --arg sha "$GITHUB_SHA" --argjson link "$1" '{
+                chat_id: $chat,
+                text: (if $link then $text else "\($text)\n\nOpen in Forgejo: \($url)" end),
+                disable_web_page_preview: true,
+                reply_markup: {inline_keyboard: ([[
+                  {text: "Dry run", callback_data: "dr:menu:\($sha)"},
+                  {text: "Deploy", callback_data: "dp:menu:\($sha)"},
+                  {text: "Deny", callback_data: "dn:menu:\($sha)"}
+                ]] + (if $link then [[{text: "Open in Forgejo", url: $url}]] else [] end))}
+              }') || return 1
+            printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$DEPLOY_BOT_TOKEN" |
+              curl -sS --fail-with-body --max-time 30 -K - -o /tmp/deploy-notice-resp \
+                -H "Content-Type: application/json" --data "$body" 2>/dev/null
+          }
+          if send true; then
+            echo "Deploy notice sent"
+          elif send false; then
+            echo "::warning::deploy notice sent without the Open in Forgejo button"
+          else
+            echo "::warning::Telegram deploy notice failed"
+            jq -r '.description // empty' /tmp/deploy-notice-resp 2>/dev/null || true
+          fi
+          exit 0
+
+      # Tells the approver where the deploy notice is so it can edit it after
+      # a dry run, deploy or deny. Best effort.
+      - name: Record notice
+        continue-on-error: true
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATUS_URL: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/statuses/${{ github.sha }}
+        run: |
+          set -uo pipefail
+          resp=/tmp/deploy-notice-resp
+          if [ ! -s "$resp" ] || [ "$(jq -r '.ok // false' "$resp" 2>/dev/null)" != true ]; then
+            echo "No deploy notice was sent; no telegram/notice status"
+            exit 0
+          fi
+          chat=$(jq -r '.result.chat.id // empty' "$resp" 2>/dev/null)
+          msg=$(jq -r '.result.message_id // empty' "$resp" 2>/dev/null)
+          if ! [[ $chat =~ ^-?[1-9][0-9]{0,15}$ && $msg =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::warning::unexpected Telegram reply; no telegram/notice status"
+            exit 0
+          fi
+          desc="chat=$chat msg=$msg kind=deploy"
+          body=$(jq -n --arg d "$desc" \
+            '{state: "success", context: "telegram/notice", description: $d}') || exit 0
+          if printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" |
+            curl -sS --fail-with-body --max-time 30 -K - -o /tmp/notice-status-resp \
+              -H "Content-Type: application/json" --data "$body" "$STATUS_URL" 2>/dev/null; then
+            echo "telegram/notice = $desc on $GITHUB_SHA"
+          else
+            echo "::warning::failed to set telegram/notice status"
+          fi
+          exit 0
