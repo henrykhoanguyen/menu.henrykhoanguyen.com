@@ -1,0 +1,778 @@
+<script lang="ts">
+	// Add a dish or edit one. Photos are compressed as soon as they're picked
+	// (so the plate previews them), then uploaded after the dish itself saves.
+	// Mount it fresh for each use: the form reads `dish` once.
+	import { onDestroy, untrack } from 'svelte';
+	import FormAlert from '$lib/components/FormAlert.svelte';
+	import TextField from '$lib/components/TextField.svelte';
+	import {
+		createDish,
+		deletePhoto,
+		getDish,
+		preparePhoto,
+		updateDish,
+		uploadPhoto,
+		type DishDetail,
+		type DishInput,
+		type DishLink,
+		type LabelCount,
+		type Photo,
+		type PreparedPhoto
+	} from '$lib/client/dishes';
+	import { MENU_LIMITS, addTags, checkLinkUrl, moveItem } from '$lib/menu';
+	import { DEFAULT_PLATE_ID, getPlate } from '$lib/plates';
+	import DishPlate from './DishPlate.svelte';
+	import PlatePicker from './PlatePicker.svelte';
+	import Sheet from './Sheet.svelte';
+
+	let {
+		dish = null,
+		labels = [],
+		onclose,
+		onsaved
+	}: {
+		dish?: DishDetail | null;
+		labels?: LabelCount[];
+		onclose: () => void;
+		onsaved: (dish: DishDetail) => void;
+	} = $props();
+
+	type StepItem = { id: number; text: string };
+	type LinkItem = { id: number; label: string; url: string; error: string | null };
+	type Pending = { id: number; photo: PreparedPhoto; previewUrl: string };
+	type Cover = { kind: 'saved'; id: string; url: string } | { kind: 'pending'; item: Pending };
+
+	const initial = untrack(() => dish);
+	let nextId = 0;
+	const uid = () => ++nextId;
+
+	// After the first successful save this holds the dish id, so a retry after a
+	// failed photo upload edits that dish instead of adding a second one.
+	let dishId = $state<string | null>(initial?.id ?? null);
+	let name = $state(initial?.name ?? '');
+	let label = $state(initial?.label ?? '');
+	let plateStyle = $state(initial?.plateStyle ?? DEFAULT_PLATE_ID);
+	let plateShape = $state(initial?.plateShape ?? getPlate(DEFAULT_PLATE_ID).shape);
+	let notes = $state(initial?.notes ?? '');
+	let tags = $state<string[]>([...(initial?.tags ?? [])]);
+	let tagDraft = $state('');
+	let tagError = $state<string | null>(null);
+	let steps = $state<StepItem[]>(
+		initial?.steps.length
+			? initial.steps.map((text) => ({ id: uid(), text }))
+			: [{ id: uid(), text: '' }]
+	);
+	let links = $state<LinkItem[]>(
+		(initial?.links ?? []).map((link) => ({
+			id: uid(),
+			label: link.label ?? '',
+			url: link.url,
+			error: null
+		}))
+	);
+
+	let savedCoverId = $state<string | null>(initial?.coverPhotoId ?? null);
+	let cover = $state<Cover | null>(
+		initial?.coverPhotoId && initial.coverUrl
+			? { kind: 'saved', id: initial.coverPhotoId, url: initial.coverUrl }
+			: null
+	);
+	let savedSteps = $state<Photo[]>(initial?.photos.filter((p) => p.kind === 'dish_step') ?? []);
+	let removedIds = $state<string[]>([]);
+	let pendingSteps = $state<Pending[]>([]);
+
+	let preparing = $state(0);
+	let saving = $state(false);
+	let error = $state<string | null>(null);
+	let nameError = $state<string | null>(null);
+	let photoError = $state<string | null>(null);
+
+	const editing = $derived(dishId !== null);
+	const coverUrl = $derived(
+		cover?.kind === 'saved' ? cover.url : cover?.kind === 'pending' ? cover.item.previewUrl : null
+	);
+	const keptSteps = $derived(savedSteps.filter((p) => !removedIds.includes(p.id)));
+	const stepPhotoCount = $derived(keptSteps.length + pendingSteps.length);
+	const quickLabels = $derived(labels.slice(0, 8).map((l) => l.label));
+
+	// Object URLs to revoke; bookkeeping only, never rendered.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity
+	const previews = new Set<string>();
+	function preview(blob: Blob) {
+		const url = URL.createObjectURL(blob);
+		previews.add(url);
+		return url;
+	}
+	function release(url: string) {
+		URL.revokeObjectURL(url);
+		previews.delete(url);
+	}
+	onDestroy(() => previews.forEach((url) => URL.revokeObjectURL(url)));
+
+	// --- Tags -----------------------------------------------------------------
+
+	function commitTags() {
+		if (!tagDraft.trim()) return;
+		const result = addTags(tags, tagDraft);
+		tags = result.tags;
+		tagError = result.error;
+		tagDraft = '';
+	}
+
+	function onTagKey(event: KeyboardEvent) {
+		if (event.key === 'Enter' || event.key === ',') {
+			event.preventDefault();
+			commitTags();
+		} else if (event.key === 'Backspace' && !tagDraft && tags.length) {
+			tags = tags.slice(0, -1);
+		}
+	}
+
+	function removeTag(tag: string) {
+		tags = tags.filter((t) => t !== tag);
+		tagError = null;
+	}
+
+	// --- Steps and links --------------------------------------------------------
+
+	function addStep() {
+		if (steps.length >= MENU_LIMITS.steps) return;
+		steps = [...steps, { id: uid(), text: '' }];
+	}
+
+	function addLink() {
+		if (links.length >= MENU_LIMITS.links) return;
+		links = [...links, { id: uid(), label: '', url: '', error: null }];
+	}
+
+	function checkLink(item: LinkItem) {
+		if (!item.url.trim()) {
+			item.error = item.label.trim() ? 'Add the web address for this link.' : null;
+			return;
+		}
+		const result = checkLinkUrl(item.url);
+		item.error = result.ok ? null : result.error;
+		if (result.ok) item.url = result.url;
+	}
+
+	// --- Photos -----------------------------------------------------------------
+
+	async function prepare(file: File): Promise<Pending | null> {
+		preparing++;
+		try {
+			const photo = await preparePhoto(file);
+			return { id: uid(), photo, previewUrl: preview(photo.blob) };
+		} catch (err) {
+			photoError = (err as Error).message;
+			return null;
+		} finally {
+			preparing--;
+		}
+	}
+
+	async function pickCover(event: Event & { currentTarget: HTMLInputElement }) {
+		const input = event.currentTarget;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		photoError = null;
+		const item = await prepare(file);
+		if (!item) return;
+		if (cover?.kind === 'pending') release(cover.item.previewUrl);
+		cover = { kind: 'pending', item };
+	}
+
+	function removeCover() {
+		if (cover?.kind === 'pending') release(cover.item.previewUrl);
+		cover = null;
+	}
+
+	async function pickSteps(event: Event & { currentTarget: HTMLInputElement }) {
+		const input = event.currentTarget;
+		const files = [...(input.files ?? [])];
+		input.value = '';
+		photoError = null;
+		const room = MENU_LIMITS.stepPhotos - stepPhotoCount;
+		if (files.length > room) {
+			photoError = `A recipe can have up to ${MENU_LIMITS.stepPhotos} step photos.`;
+		}
+		for (const file of files.slice(0, Math.max(0, room))) {
+			const item = await prepare(file);
+			if (item) pendingSteps = [...pendingSteps, item];
+		}
+	}
+
+	function removePending(item: Pending) {
+		release(item.previewUrl);
+		pendingSteps = pendingSteps.filter((p) => p.id !== item.id);
+	}
+
+	// --- Save -------------------------------------------------------------------
+
+	function collect(): DishInput | null {
+		nameError = name.trim() ? null : 'Give the dish a name.';
+		commitTags();
+		const cleanLinks: DishLink[] = [];
+		let linksOk = true;
+		for (const item of links) {
+			checkLink(item);
+			if (item.error) linksOk = false;
+			else if (item.url.trim()) {
+				const text = item.label.trim();
+				cleanLinks.push(text ? { label: text, url: item.url } : { url: item.url });
+			}
+		}
+		if (nameError || !linksOk) {
+			error = nameError ?? 'Check the recipe links.';
+			return null;
+		}
+		return {
+			name: name.trim(),
+			label: label.trim() || null,
+			plateStyle,
+			plateShape,
+			notes: notes.trim() || null,
+			steps: steps.map((s) => s.text.trim()).filter(Boolean),
+			links: cleanLinks,
+			tags
+		};
+	}
+
+	/** Applies photo changes one by one, keeping whatever didn't go through. */
+	async function syncPhotos(id: string): Promise<string | null> {
+		let failure: string | null = null;
+
+		for (const photoId of [...removedIds]) {
+			const result = await deletePhoto(photoId);
+			if (!result.ok && result.status !== 404) {
+				failure ??= result.error;
+				continue;
+			}
+			removedIds = removedIds.filter((r) => r !== photoId);
+			savedSteps = savedSteps.filter((p) => p.id !== photoId);
+			if (savedCoverId === photoId) savedCoverId = null;
+		}
+
+		if (cover?.kind === 'pending') {
+			const item = cover.item;
+			const result = await uploadPhoto(item.photo, { kind: 'dish_cover', dishId: id });
+			if (result.ok) {
+				release(item.previewUrl);
+				cover = { kind: 'saved', id: result.data.id, url: result.data.url };
+				savedCoverId = result.data.id;
+			} else failure ??= result.error;
+		} else if (!cover && savedCoverId) {
+			// A step photo used as the cover stays a step photo; a real cover goes.
+			const isStep = savedSteps.some((p) => p.id === savedCoverId);
+			const result = isStep
+				? await updateDish(id, { coverPhotoId: null })
+				: await deletePhoto(savedCoverId);
+			if (result.ok || result.status === 404) savedCoverId = null;
+			else failure ??= result.error;
+		}
+
+		for (const item of [...pendingSteps]) {
+			const result = await uploadPhoto(item.photo, { kind: 'dish_step', dishId: id });
+			if (!result.ok) {
+				failure ??= result.error;
+				continue;
+			}
+			release(item.previewUrl);
+			pendingSteps = pendingSteps.filter((p) => p.id !== item.id);
+			savedSteps = [...savedSteps, result.data];
+		}
+		return failure;
+	}
+
+	async function save(event: SubmitEvent) {
+		event.preventDefault();
+		if (saving || preparing) return;
+		error = null;
+		const input = collect();
+		if (!input) return;
+
+		saving = true;
+		const result = dishId ? await updateDish(dishId, input) : await createDish(input);
+		if (!result.ok) {
+			saving = false;
+			error = result.error;
+			return;
+		}
+		const id = result.data.id;
+		dishId = id;
+		const failure = await syncPhotos(id);
+		const fresh = await getDish(id);
+		saving = false;
+		if (failure) {
+			error = `The dish is saved, but a photo didn’t go through: ${failure}`;
+			return;
+		}
+		onsaved(fresh.ok ? fresh.data : result.data);
+	}
+
+	const field =
+		'w-full rounded-xl border border-line bg-bg px-3.5 text-base text-ink caret-accent transition-colors duration-150 ease-settle placeholder:text-muted hover:border-muted focus:border-accent disabled:opacity-60';
+	const iconButton =
+		'grid size-11 shrink-0 place-items-center rounded-xl text-muted transition-colors duration-150 hover:bg-bg hover:text-ink disabled:opacity-40 disabled:hover:bg-transparent';
+	const quietButton =
+		'inline-flex min-h-touch items-center gap-2 rounded-full border border-line px-4 text-sm font-medium text-ink transition-colors duration-150 hover:border-muted disabled:opacity-50';
+	const sectionLabel = 'text-xs font-medium tracking-[0.14em] text-muted uppercase';
+</script>
+
+{#snippet icon(path: string)}
+	<svg
+		viewBox="0 0 24 24"
+		class="size-5"
+		fill="none"
+		stroke="currentColor"
+		stroke-width="1.8"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+		aria-hidden="true"
+	>
+		<path d={path} />
+	</svg>
+{/snippet}
+
+<Sheet open {onclose} labelledby="dish-form-title">
+	<form id="dish-form" onsubmit={save} novalidate class="grid gap-7 px-4 pt-2 pb-6 sm:px-6">
+		<header class="flex items-start justify-between gap-3">
+			<div>
+				<p class={sectionLabel}>{editing ? 'Edit dish' : 'New dish'}</p>
+				<h2 id="dish-form-title" class="font-display text-2xl leading-tight text-ink">
+					{editing ? name.trim() || 'Untitled dish' : 'Add a dish'}
+				</h2>
+			</div>
+			<button
+				type="button"
+				onclick={onclose}
+				class="-mr-2 grid size-11 place-items-center rounded-full text-muted hover:text-ink"
+				aria-label="Close"
+			>
+				{@render icon('M6 6l12 12M18 6 6 18')}
+			</button>
+		</header>
+
+		<!-- Live plate: the dish as it will appear on the menu. -->
+		<div class="flex items-center gap-4">
+			<DishPlate {name} {plateStyle} {plateShape} photoUrl={coverUrl} class="max-w-32 shrink-0" />
+			<div class="grid min-w-0 gap-2">
+				<p class="text-sm font-medium text-ink">Cover photo</p>
+				<div class="flex flex-wrap gap-2">
+					<label
+						class={[
+							quietButton,
+							'cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent'
+						]}
+					>
+						{coverUrl ? 'Replace photo' : 'Add photo'}
+						<input
+							type="file"
+							accept="image/*"
+							class="sr-only"
+							aria-label="Cover photo"
+							onchange={pickCover}
+							disabled={saving}
+						/>
+					</label>
+					{#if cover}
+						<button type="button" onclick={removeCover} class={quietButton} disabled={saving}>
+							Remove
+						</button>
+					{/if}
+				</div>
+				{#if cover?.kind === 'pending'}
+					<p class="text-xs text-muted">Uploads when you save.</p>
+				{/if}
+			</div>
+		</div>
+
+		<div class="grid gap-4">
+			<div class="grid gap-1.5">
+				<TextField
+					label="Name"
+					name="dish-name"
+					bind:value={name}
+					required
+					maxlength={MENU_LIMITS.name}
+					autocomplete="off"
+					placeholder="Grandma’s pho"
+					aria-invalid={nameError ? 'true' : undefined}
+					oninput={() => (nameError = null)}
+				/>
+				{#if nameError}
+					<p class="text-sm font-medium text-ink">
+						<span class="text-accent" aria-hidden="true">●</span>
+						{nameError}
+					</p>
+				{/if}
+			</div>
+
+			<div class="grid gap-2">
+				<TextField
+					label="Label"
+					name="dish-label"
+					bind:value={label}
+					maxlength={MENU_LIMITS.label}
+					list="dish-label-options"
+					autocomplete="off"
+					placeholder="Dinner, soup, weekend…"
+					hint="Groups dishes on the menu. Optional."
+				/>
+				<datalist id="dish-label-options">
+					{#each labels as option (option.label)}
+						<option value={option.label}></option>
+					{/each}
+				</datalist>
+				{#if quickLabels.length > 0}
+					<div class="flex flex-wrap gap-2" role="group" aria-label="Labels you've used">
+						{#each quickLabels as option (option)}
+							<button
+								type="button"
+								aria-pressed={label.trim() === option}
+								onclick={() => (label = label.trim() === option ? '' : option)}
+								class={[
+									'inline-flex min-h-touch items-center rounded-full border px-3.5 text-sm transition-colors duration-150',
+									label.trim() === option
+										? 'border-accent bg-accent/10 font-semibold text-ink'
+										: 'border-line text-ink hover:border-muted'
+								]}
+							>
+								{option}
+							</button>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		</div>
+
+		<PlatePicker bind:plateStyle bind:plateShape photoUrl={coverUrl} />
+
+		<div class="grid gap-2">
+			<div class="flex items-baseline justify-between">
+				<label for="tag-input" class="text-sm font-medium text-ink"> Ingredients </label>
+				<span class="text-xs text-muted" aria-live="polite">
+					{tags.length} / {MENU_LIMITS.tags}
+				</span>
+			</div>
+			{#if tags.length > 0}
+				<ul class="flex flex-wrap gap-2" aria-label="Ingredient tags">
+					{#each tags as tag (tag)}
+						<li
+							class="inline-flex min-h-touch items-center gap-1 rounded-full bg-sage/15 pl-3.5 text-sm text-ink"
+						>
+							{tag}
+							<button
+								type="button"
+								onclick={() => removeTag(tag)}
+								aria-label={`Remove ${tag}`}
+								class="grid size-11 place-items-center rounded-full text-muted hover:text-ink"
+							>
+								<svg
+									viewBox="0 0 24 24"
+									class="size-3.5"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2.2"
+									stroke-linecap="round"
+									aria-hidden="true"
+								>
+									<path d="M6 6l12 12M18 6 6 18" />
+								</svg>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<div class="flex gap-2">
+				<input
+					id="tag-input"
+					bind:value={tagDraft}
+					onkeydown={onTagKey}
+					onblur={commitTags}
+					disabled={tags.length >= MENU_LIMITS.tags}
+					maxlength={MENU_LIMITS.tag * 3}
+					autocomplete="off"
+					enterkeyhint="done"
+					placeholder={tags.length >= MENU_LIMITS.tags
+						? 'That’s the most a dish can hold'
+						: 'garlic, rice noodles…'}
+					aria-describedby="tag-hint"
+					class={[field, 'min-h-touch flex-1']}
+				/>
+				<button type="button" onclick={commitTags} disabled={!tagDraft.trim()} class={quietButton}>
+					Add
+				</button>
+			</div>
+			<p id="tag-hint" class="text-xs text-muted">
+				{tagError ?? 'Press Enter or a comma after each one.'}
+			</p>
+		</div>
+
+		<div class="grid gap-1.5">
+			<label for="dish-notes" class="text-sm font-medium text-ink">Notes</label>
+			<textarea
+				id="dish-notes"
+				bind:value={notes}
+				rows="3"
+				maxlength={MENU_LIMITS.notes}
+				placeholder="What makes it yours: swaps, timings, who loves it."
+				class={[field, 'min-h-24 py-2.5 leading-relaxed']}></textarea>
+		</div>
+
+		<section class="grid gap-3" aria-labelledby="steps-heading">
+			<div class="flex items-baseline justify-between">
+				<h3 id="steps-heading" class="text-sm font-medium text-ink">Steps</h3>
+				<span class="text-xs text-muted">{steps.length} / {MENU_LIMITS.steps}</span>
+			</div>
+			<ol class="grid gap-3">
+				{#each steps as step, i (step.id)}
+					<li class="grid gap-1 rounded-xl border border-line p-2">
+						<div class="flex gap-2">
+							<span
+								class="w-6 shrink-0 pt-2.5 text-right font-display text-lg text-muted"
+								aria-hidden="true"
+							>
+								{i + 1}.
+							</span>
+							<label class="sr-only" for="step-{step.id}">Step {i + 1}</label>
+							<textarea
+								id="step-{step.id}"
+								bind:value={step.text}
+								rows="2"
+								maxlength={MENU_LIMITS.step}
+								placeholder={i === 0 ? 'Soak the noodles in warm water…' : 'Then…'}
+								class={[field, 'min-h-touch flex-1 py-2 leading-relaxed']}></textarea>
+						</div>
+						<div class="flex justify-end">
+							<button
+								type="button"
+								class={iconButton}
+								disabled={i === 0}
+								onclick={() => (steps = moveItem(steps, i, i - 1))}
+								aria-label={`Move step ${i + 1} up`}
+							>
+								{@render icon('M12 19V5m-6 6 6-6 6 6')}
+							</button>
+							<button
+								type="button"
+								class={iconButton}
+								disabled={i === steps.length - 1}
+								onclick={() => (steps = moveItem(steps, i, i + 1))}
+								aria-label={`Move step ${i + 1} down`}
+							>
+								{@render icon('M12 5v14m6-6-6 6-6-6')}
+							</button>
+							<button
+								type="button"
+								class={iconButton}
+								onclick={() => (steps = steps.filter((s) => s.id !== step.id))}
+								aria-label={`Remove step ${i + 1}`}
+							>
+								{@render icon('M5 7h14M10 7V5h4v2m-7 0 1 12h8l1-12')}
+							</button>
+						</div>
+					</li>
+				{/each}
+			</ol>
+			<button
+				type="button"
+				onclick={addStep}
+				disabled={steps.length >= MENU_LIMITS.steps}
+				class={[quietButton, 'justify-self-start']}
+			>
+				{@render icon('M12 5v14M5 12h14')}
+				Add step
+			</button>
+		</section>
+
+		<section class="grid gap-3" aria-labelledby="links-heading">
+			<div class="flex items-baseline justify-between">
+				<h3 id="links-heading" class="text-sm font-medium text-ink">Recipe links</h3>
+				<span class="text-xs text-muted">{links.length} / {MENU_LIMITS.links}</span>
+			</div>
+			{#if links.length > 0}
+				<ul class="grid gap-3">
+					{#each links as link, i (link.id)}
+						<li class="grid gap-2 rounded-xl border border-line p-2">
+							<div class="flex gap-2">
+								<div class="grid flex-1 gap-2">
+									<label class="sr-only" for="link-label-{link.id}">Link {i + 1} label</label>
+									<input
+										id="link-label-{link.id}"
+										bind:value={link.label}
+										maxlength={MENU_LIMITS.linkLabel}
+										placeholder="Label (optional)"
+										autocomplete="off"
+										class={[field, 'min-h-touch']}
+									/>
+									<label class="sr-only" for="link-url-{link.id}">Link {i + 1} address</label>
+									<input
+										id="link-url-{link.id}"
+										bind:value={link.url}
+										type="url"
+										inputmode="url"
+										maxlength={MENU_LIMITS.url}
+										placeholder="https://"
+										autocomplete="off"
+										onblur={() => checkLink(link)}
+										oninput={() => (link.error = null)}
+										aria-invalid={link.error ? 'true' : undefined}
+										aria-describedby={link.error ? `link-error-${link.id}` : undefined}
+										class={[field, 'min-h-touch', link.error && 'border-accent']}
+									/>
+								</div>
+								<button
+									type="button"
+									class={iconButton}
+									onclick={() => (links = links.filter((l) => l.id !== link.id))}
+									aria-label={`Remove link ${i + 1}`}
+								>
+									{@render icon('M5 7h14M10 7V5h4v2m-7 0 1 12h8l1-12')}
+								</button>
+							</div>
+							{#if link.error}
+								<p id="link-error-{link.id}" class="text-sm font-medium text-ink">
+									<span class="text-accent" aria-hidden="true">●</span>
+									{link.error}
+								</p>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<button
+				type="button"
+				onclick={addLink}
+				disabled={links.length >= MENU_LIMITS.links}
+				class={[quietButton, 'justify-self-start']}
+			>
+				{@render icon('M12 5v14M5 12h14')}
+				Add link
+			</button>
+		</section>
+
+		<section class="grid gap-3" aria-labelledby="step-photos-heading">
+			<div class="flex items-baseline justify-between">
+				<h3 id="step-photos-heading" class="text-sm font-medium text-ink">Step photos</h3>
+				<span class="text-xs text-muted" aria-live="polite">
+					{stepPhotoCount} / {MENU_LIMITS.stepPhotos}
+				</span>
+			</div>
+			{#if stepPhotoCount > 0}
+				<ul class="grid grid-cols-3 gap-2 sm:grid-cols-5">
+					{#each keptSteps as photo, i (photo.id)}
+						<li class="relative">
+							<img
+								src={photo.url}
+								alt={`Step photo ${i + 1}`}
+								class="aspect-square w-full rounded-xl bg-bg object-cover"
+							/>
+							<button
+								type="button"
+								onclick={() => (removedIds = [...removedIds, photo.id])}
+								aria-label={`Remove step photo ${i + 1}`}
+								class="absolute top-0 right-0 grid size-11 place-items-center"
+							>
+								<span
+									class="grid size-7 place-items-center rounded-full bg-surface text-ink shadow-plate"
+								>
+									<svg
+										viewBox="0 0 24 24"
+										class="size-3.5"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2.2"
+										stroke-linecap="round"
+										aria-hidden="true"
+									>
+										<path d="M6 6l12 12M18 6 6 18" />
+									</svg>
+								</span>
+							</button>
+						</li>
+					{/each}
+					{#each pendingSteps as item, i (item.id)}
+						<li class="relative">
+							<img
+								src={item.previewUrl}
+								alt={`New step photo ${i + 1}`}
+								class="aspect-square w-full rounded-xl border-2 border-dashed border-line bg-bg object-cover"
+							/>
+							<button
+								type="button"
+								onclick={() => removePending(item)}
+								aria-label={`Remove new step photo ${i + 1}`}
+								class="absolute top-0 right-0 grid size-11 place-items-center"
+							>
+								<span
+									class="grid size-7 place-items-center rounded-full bg-surface text-ink shadow-plate"
+								>
+									<svg
+										viewBox="0 0 24 24"
+										class="size-3.5"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="2.2"
+										stroke-linecap="round"
+										aria-hidden="true"
+									>
+										<path d="M6 6l12 12M18 6 6 18" />
+									</svg>
+								</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if stepPhotoCount < MENU_LIMITS.stepPhotos}
+				<label
+					class={[
+						quietButton,
+						'cursor-pointer justify-self-start focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent'
+					]}
+				>
+					{@render icon('M12 5v14M5 12h14')}
+					Add step photos
+					<input
+						type="file"
+						accept="image/*"
+						multiple
+						class="sr-only"
+						aria-label="Step photos"
+						onchange={pickSteps}
+						disabled={saving}
+					/>
+				</label>
+			{/if}
+			{#if preparing > 0}
+				<p class="text-xs text-muted" aria-live="polite">Getting the photo ready…</p>
+			{/if}
+		</section>
+
+		<FormAlert message={photoError} />
+	</form>
+
+	{#snippet footer()}
+		<div class="grid gap-3">
+			<FormAlert message={error} />
+			<div class="flex items-center justify-end gap-2">
+				<button
+					type="button"
+					onclick={onclose}
+					class="inline-flex min-h-touch items-center rounded-full px-4 text-sm font-medium text-muted hover:text-ink"
+				>
+					Cancel
+				</button>
+				<button
+					type="submit"
+					form="dish-form"
+					disabled={saving || preparing > 0}
+					class="inline-flex min-h-touch items-center rounded-full bg-accent px-6 text-sm font-semibold text-accent-ink transition-transform duration-150 ease-settle active:scale-[0.97] disabled:cursor-progress disabled:opacity-70"
+				>
+					{saving ? 'Saving…' : editing ? 'Save changes' : 'Save dish'}
+				</button>
+			</div>
+		</div>
+	{/snippet}
+</Sheet>

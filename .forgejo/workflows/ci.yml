@@ -1,0 +1,187 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# A newer push to the same ref makes older runs pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run check
+
+      - name: Unit tests
+        run: npm run test:unit -- --run
+
+      - name: Build
+        run: npm run build
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      # playwright.config.ts builds and serves the app on :4173.
+      - name: Smoke tests
+        run: npx playwright test
+
+  # A green PR from this repo gets a Telegram notice with Approve & merge /
+  # Reject buttons, handled by the cicd-approver bot behind DEPLOY_BOT_TOKEN.
+  # The callback data carries this repo's key, "menu". Best effort: a missing
+  # secret or a Telegram error only logs. The approver ignores this job's own
+  # status when it re-checks CI.
+  notify-pr:
+    needs: [check, e2e]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify Telegram
+        shell: bash
+        env:
+          DEPLOY_BOT_TOKEN: ${{ secrets.DEPLOY_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SERVER_URL: ${{ github.server_url }}
+          LINK_BASE_RAW: ${{ vars.FORGEJO_LINK_URL }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          if [ -z "${DEPLOY_BOT_TOKEN}" ]; then
+            echo "DEPLOY_BOT_TOKEN is empty; skipping PR notice"
+            exit 0
+          fi
+          if [ -z "${TELEGRAM_CHAT_ID}" ]; then
+            echo "::warning::TELEGRAM_CHAT_ID is empty; skipping PR notice"
+            exit 0
+          fi
+          if ! [[ $PR_NUMBER =~ ^[1-9][0-9]{0,8}$ && $HEAD_SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning::unexpected PR number or head sha; skipping PR notice"
+            exit 0
+          fi
+          if ! command -v jq >/dev/null 2>&1; then
+            if ! { apt-get update -qq && apt-get install -y --no-install-recommends jq; }; then
+              echo "::warning::cannot install jq; skipping PR notice"
+              exit 0
+            fi
+          fi
+          # Human-facing links use FORGEJO_LINK_URL (e.g. the Tailscale
+          # address) when it looks like a URL, else the server URL.
+          base=$LINK_BASE_RAW
+          case $base in
+            *[[:space:]]*) base=$SERVER_URL ;;
+            http://* | https://*) base=${base%/} ;;
+            *) base=$SERVER_URL ;;
+          esac
+          pr_url="$base/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          text=$(printf '%s: PR #%s ready to merge\n%s\n%s -> %s\nhead %s\nCI: green' \
+            "$GITHUB_REPOSITORY" "$PR_NUMBER" "$PR_TITLE" "$HEAD_REF" "$BASE_REF" "${HEAD_SHA:0:7}")
+          # Plain text (no parse_mode). Buttons must match the approver's
+          # pr_notice_keyboard(pr, sha, url, "menu"). $link=false drops the URL
+          # button, which Telegram may reject for a private address, and puts
+          # the link in the text instead.
+          send() {
+            local body
+            body=$(jq -n \
+              --arg chat "$TELEGRAM_CHAT_ID" --arg text "$text" --arg url "$pr_url" \
+              --arg pr "$PR_NUMBER" --arg sha "$HEAD_SHA" --argjson link "$1" '{
+                chat_id: $chat,
+                text: (if $link then $text else "\($text)\n\nView diff: \($url)" end),
+                disable_web_page_preview: true,
+                reply_markup: {inline_keyboard: (
+                  (if $link then [[{text: "View diff", url: $url}]] else [] end) + [[
+                    {text: "Approve & merge", callback_data: "pm:menu:\($pr):\($sha)"},
+                    {text: "Reject", callback_data: "px:menu:\($pr):\($sha)"}
+                  ]]
+                )}
+              }') || return 1
+            curl -sS --fail-with-body --max-time 30 -o /tmp/pr-notice-resp \
+              -H "Content-Type: application/json" --data "$body" \
+              "https://api.telegram.org/bot${DEPLOY_BOT_TOKEN}/sendMessage" 2>/dev/null
+          }
+          if send true; then
+            echo "PR #${PR_NUMBER} notice sent"
+          elif send false; then
+            echo "::warning::PR #${PR_NUMBER} notice sent without the View diff button"
+          else
+            echo "::warning::Telegram PR notice failed"
+            jq -r '.description // empty' /tmp/pr-notice-resp 2>/dev/null || true
+          fi
+          exit 0
+
+      # Tells the approver where the PR notice is so it can follow merges,
+      # closes, new commits and approvals made in Forgejo. Best effort.
+      - name: Record notice
+        continue-on-error: true
+        shell: bash
+        env:
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STATUS_URL: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -uo pipefail
+          resp=/tmp/pr-notice-resp
+          if [ ! -s "$resp" ] || [ "$(jq -r '.ok // false' "$resp" 2>/dev/null)" != true ]; then
+            echo "No PR notice was sent; no telegram/notice status"
+            exit 0
+          fi
+          if ! [[ $PR_NUMBER =~ ^[1-9][0-9]{0,8}$ && $HEAD_SHA =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning::unexpected PR number or head sha; no telegram/notice status"
+            exit 0
+          fi
+          chat=$(jq -r '.result.chat.id // empty' "$resp" 2>/dev/null)
+          msg=$(jq -r '.result.message_id // empty' "$resp" 2>/dev/null)
+          if ! [[ $chat =~ ^-?[1-9][0-9]{0,15}$ && $msg =~ ^[1-9][0-9]{0,9}$ ]]; then
+            echo "::warning::unexpected Telegram reply; no telegram/notice status"
+            exit 0
+          fi
+          desc="chat=$chat msg=$msg kind=pr pr=$PR_NUMBER"
+          body=$(jq -n --arg d "$desc" \
+            '{state: "success", context: "telegram/notice", description: $d}') || exit 0
+          if curl -sS --fail-with-body --max-time 30 -o /tmp/notice-status-resp \
+                -H "Authorization: token ${FORGEJO_TOKEN}" \
+                -H "Content-Type: application/json" \
+                --data "$body" "$STATUS_URL" 2>/dev/null; then
+            echo "telegram/notice = $desc on ${HEAD_SHA}"
+          else
+            echo "::warning::failed to set telegram/notice status"
+          fi
+          exit 0
