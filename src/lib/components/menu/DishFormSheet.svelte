@@ -1,6 +1,8 @@
 <script lang="ts">
 	// Add a dish or edit one. Photos are compressed as soon as they're picked
 	// (so the plate previews them), then uploaded after the dish itself saves.
+	// A cover photo is framed on its plate first; the original file is kept so
+	// re-framing always crops from the full photo, never from an earlier crop.
 	// Mount it fresh for each use: the form reads `dish` once.
 	import { onDestroy, untrack } from 'svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
@@ -8,7 +10,9 @@
 	import {
 		createDish,
 		deletePhoto,
+		fetchPhoto,
 		getDish,
+		prepareCroppedPhoto,
 		preparePhoto,
 		updateDish,
 		uploadPhoto,
@@ -19,9 +23,11 @@
 		type Photo,
 		type PreparedPhoto
 	} from '$lib/client/dishes';
+	import type { PhotoCrop } from '$lib/client/image';
 	import { MENU_LIMITS, addTags, checkLinkUrl, moveItem } from '$lib/menu';
 	import { DEFAULT_PLATE_ID, getPlate } from '$lib/plates';
 	import DishPlate from './DishPlate.svelte';
+	import PhotoCropSheet from './PhotoCropSheet.svelte';
 	import PlatePicker from './PlatePicker.svelte';
 	import Sheet from './Sheet.svelte';
 
@@ -80,6 +86,11 @@
 	let savedSteps = $state<Photo[]>(initial?.photos.filter((p) => p.kind === 'dish_step') ?? []);
 	let removedIds = $state<string[]>([]);
 	let pendingSteps = $state<Pending[]>([]);
+	// The full photo behind the cover and how it was last framed.
+	let coverSource = $state<{ file: Blob; crop?: PhotoCrop } | null>(null);
+	// The photo being framed right now; `cover` changes only when it's applied.
+	let cropping = $state<{ file: Blob; crop?: PhotoCrop } | null>(null);
+	let fetchingCover = $state(false);
 
 	let preparing = $state(0);
 	let saving = $state(false);
@@ -170,21 +181,53 @@
 		}
 	}
 
-	async function pickCover(event: Event & { currentTarget: HTMLInputElement }) {
+	function pickCover(event: Event & { currentTarget: HTMLInputElement }) {
 		const input = event.currentTarget;
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
 		photoError = null;
-		const item = await prepare(file);
-		if (!item) return;
-		if (cover?.kind === 'pending') release(cover.item.previewUrl);
-		cover = { kind: 'pending', item };
+		cropping = { file };
+	}
+
+	/** Re-frames the cover from its full original, fetching a saved one first. */
+	async function adjustCover() {
+		photoError = null;
+		if (coverSource) {
+			cropping = { ...coverSource };
+			return;
+		}
+		if (cover?.kind !== 'saved') return;
+		fetchingCover = true;
+		try {
+			cropping = { file: await fetchPhoto(cover.url) };
+		} catch (err) {
+			photoError = (err as Error).message;
+		} finally {
+			fetchingCover = false;
+		}
+	}
+
+	async function applyCrop(crop: PhotoCrop) {
+		const file = cropping!.file;
+		preparing++;
+		try {
+			const photo = await prepareCroppedPhoto(file, crop);
+			if (cover?.kind === 'pending') release(cover.item.previewUrl);
+			cover = { kind: 'pending', item: { id: uid(), photo, previewUrl: preview(photo.blob) } };
+			coverSource = { file, crop };
+		} catch (err) {
+			photoError = (err as Error).message;
+		} finally {
+			preparing--;
+			cropping = null;
+		}
 	}
 
 	function removeCover() {
 		if (cover?.kind === 'pending') release(cover.item.previewUrl);
 		cover = null;
+		coverSource = null;
 	}
 
 	async function pickSteps(event: Event & { currentTarget: HTMLInputElement }) {
@@ -376,6 +419,14 @@
 						/>
 					</label>
 					{#if cover}
+						<button
+							type="button"
+							onclick={adjustCover}
+							class={quietButton}
+							disabled={saving || fetchingCover || preparing > 0}
+						>
+							{fetchingCover ? 'Opening…' : 'Adjust crop'}
+						</button>
 						<button type="button" onclick={removeCover} class={quietButton} disabled={saving}>
 							Remove
 						</button>
@@ -776,3 +827,14 @@
 		</div>
 	{/snippet}
 </Sheet>
+
+{#if cropping}
+	<PhotoCropSheet
+		file={cropping.file}
+		crop={cropping.crop}
+		{plateStyle}
+		{plateShape}
+		onapply={applyCrop}
+		oncancel={() => (cropping = null)}
+	/>
+{/if}
