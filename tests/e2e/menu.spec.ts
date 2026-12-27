@@ -216,7 +216,7 @@ test('frames a cover photo on the plate, then re-frames the saved one', async ({
 		.not.toBe(first);
 	saved = await (await page.request.get(`/api/dishes/${dish.id}`)).json();
 	await expect(
-		sheet.getByRole('img', { name: `${dish.name} on its plate` }).locator('image')
+		sheet.getByRole('img', { name: `${dish.name} on its plate` }).locator('image[data-dish-photo]')
 	).toHaveAttribute('href', saved.coverUrl);
 	expect(await decodedSize(page, saved.coverUrl)).toEqual({ width: 120, height: 120 });
 });
