@@ -6,7 +6,7 @@ export const THEME_IDS = ['warm', 'dark', 'bw'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
 export const DEFAULT_THEME: ThemeId = 'warm';
-export const THEME_STORAGE_KEY = 'mynu-theme';
+export const THEME_STORAGE_KEY = 'menu-theme';
 
 export interface ThemeTokens {
 	bg: string;

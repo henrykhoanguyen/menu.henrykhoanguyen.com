@@ -3,7 +3,7 @@
 </script>
 
 <svelte:head>
-	<title>{title === 'Mynu' ? 'Mynu' : `${title} · Mynu`}</title>
+	<title>{title === 'Menu' ? 'Menu' : `${title} · Menu`}</title>
 </svelte:head>
 
 <header class="pt-6 pb-4">

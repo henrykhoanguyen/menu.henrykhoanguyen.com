@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 
 /*
- * Mynu design tokens. See DESIGN.md. Every color in the UI comes from these
+ * Menu design tokens. See DESIGN.md. Every color in the UI comes from these
  * custom properties; src/lib/theme.ts mirrors them (theme.spec.ts checks).
  */
 

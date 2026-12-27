@@ -62,12 +62,11 @@
 				required
 			/>
 			<TextField
-				label="Email"
+				label="Email or username"
 				name="email"
-				type="email"
+				type="text"
 				bind:value={email}
-				autocomplete="email"
-				inputmode="email"
+				autocomplete="username"
 				autocapitalize="off"
 				spellcheck={false}
 				required

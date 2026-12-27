@@ -1,4 +1,4 @@
-// Renders the Mynu plate mark to PNG with no dependencies: a terracotta-rimmed
+// Renders the Menu plate mark to PNG with no dependencies: a terracotta-rimmed
 // ceramic plate on the Warm Ceramic background. Run: node scripts/generate-icons.mjs
 import { writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';

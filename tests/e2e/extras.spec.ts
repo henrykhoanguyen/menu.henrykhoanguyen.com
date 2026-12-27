@@ -112,7 +112,7 @@ test('exports dish and menu share cards as PNG files', async ({ page, request })
 	await expect(dishSheet).toBeVisible();
 	await expectShareCard(
 		await downloadFrom(page, dishSheet),
-		/^mynu-dish-t[a-z0-9]+-sunday-roast.*\.png$/
+		/^menu-dish-t[a-z0-9]+-sunday-roast.*\.png$/
 	);
 
 	// Another theme draws a fresh card.
@@ -128,7 +128,7 @@ test('exports dish and menu share cards as PNG files', async ({ page, request })
 	await page.getByRole('button', { name: 'Share menu' }).click();
 	const menuSheet = page.getByRole('dialog', { name: 'Share the menu' });
 	await expect(menuSheet).toBeVisible();
-	await expectShareCard(await downloadFrom(page, menuSheet), /^mynu-menu-.+\.png$/);
+	await expectShareCard(await downloadFrom(page, menuSheet), /^menu-menu-.+\.png$/);
 });
 
 test('recaps a year of logged meals', async ({ page, request }, testInfo) => {

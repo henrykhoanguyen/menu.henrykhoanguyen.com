@@ -17,6 +17,7 @@ import {
 	INVITE_TTL_MS,
 	SESSION_COOKIE,
 	SESSION_TTL_MS,
+	cleanIdentifier,
 	createInvite,
 	createSession,
 	getSessionUser,
@@ -258,13 +259,110 @@ describe('first-run setup', () => {
 	it.each([
 		[{ ...OWNER, householdName: '  ' }, /household/i],
 		[{ ...OWNER, name: '' }, /name/i],
-		[{ ...OWNER, email: 'not-an-email' }, /email/i],
+		[{ ...OWNER, email: 'not an email' }, /email or a username/i],
+		[{ ...OWNER, email: 'me@nowhere' }, /email or a username/i],
 		[{ ...OWNER, password: 'short' }, /8 characters/]
 	])('validates input (%#)', async (body, message) => {
 		const res = await call(setupRoute.POST, '/api/auth/setup', { method: 'POST', body });
 		expect(res.status).toBe(400);
 		expect(res.body.error).toMatch(message);
 		expect(db.sqlite.prepare('SELECT count(*) AS n FROM users').get()).toEqual({ n: 0 });
+	});
+});
+
+describe('cleanIdentifier', () => {
+	it.each([
+		['  Henry@Example.com ', 'henry@example.com'],
+		['homecook', 'homecook'],
+		['  HomeCook ', 'homecook'],
+		['home.cook_2-b', 'home.cook_2-b'],
+		['abc', 'abc'],
+		['a'.repeat(64), 'a'.repeat(64)]
+	])('accepts %j', (value, expected) => {
+		expect(cleanIdentifier({ email: value })).toBe(expected);
+	});
+
+	it.each([
+		'ab',
+		'a'.repeat(65),
+		'.homecook',
+		'-homecook',
+		'home cook',
+		'home+cook',
+		'homecook@',
+		'@homecook',
+		'me@nowhere',
+		`${'a'.repeat(250)}@x.co`,
+		''
+	])('rejects %j', (value) => {
+		expect(cleanIdentifier({ email: value })).toBeNull();
+	});
+
+	it('rejects non-strings and falls back to a username field', () => {
+		expect(cleanIdentifier({ email: 42 })).toBeNull();
+		expect(cleanIdentifier({})).toBeNull();
+		expect(cleanIdentifier({ username: 'HomeCook' })).toBe('homecook');
+		expect(cleanIdentifier({ email: 'a@b.co', username: 'homecook' })).toBe('a@b.co');
+	});
+});
+
+describe('username accounts', () => {
+	it('sets up an owner with a bare username and signs in with it (case-insensitive)', async () => {
+		const setup = await call(setupRoute.POST, '/api/auth/setup', {
+			method: 'POST',
+			body: { ...OWNER, email: 'HomeCook' }
+		});
+		expect(setup.status).toBe(201);
+		expect(setup.body.user).toMatchObject({ email: 'homecook', role: 'owner' });
+
+		const cookies = new TestCookies();
+		const res = await call(loginRoute.POST, '/api/auth/login', {
+			method: 'POST',
+			body: { email: ' HOMECOOK ', password: OWNER.password },
+			cookies
+		});
+		expect(res.status).toBe(200);
+		expect(res.body.user).toMatchObject({ email: 'homecook' });
+		expect(cookies.jar.has(SESSION_COOKIE)).toBe(true);
+
+		const viaUsername = await call(loginRoute.POST, '/api/auth/login', {
+			method: 'POST',
+			body: { username: 'homecook', password: OWNER.password }
+		});
+		expect(viaUsername.status).toBe(200);
+
+		const wrong = await call(loginRoute.POST, '/api/auth/login', {
+			method: 'POST',
+			body: { email: 'homecook', password: 'wrong-password' }
+		});
+		expect(wrong.status).toBe(401);
+	});
+
+	it('redeems an invite with a username and refuses a taken one', async () => {
+		const owner = await setupOwner();
+		const created = await call(invitesRoute.POST, '/api/invites', {
+			method: 'POST',
+			cookies: owner.cookies
+		});
+		const body = { code: created.body.code, name: 'Linh', password: 'pho-every-day' };
+
+		const res = await call(registerRoute.POST, '/api/auth/register', {
+			method: 'POST',
+			body: { ...body, email: 'linh.cooks' }
+		});
+		expect(res.status).toBe(201);
+		expect(res.body.user).toMatchObject({ email: 'linh.cooks', role: 'member' });
+
+		const second = await call(invitesRoute.POST, '/api/invites', {
+			method: 'POST',
+			cookies: owner.cookies
+		});
+		const dup = await call(registerRoute.POST, '/api/auth/register', {
+			method: 'POST',
+			body: { ...body, code: second.body.code, email: 'LINH.COOKS' }
+		});
+		expect(dup.status).toBe(409);
+		expect(dup.body.error).toMatch(/email or username already has an account/);
 	});
 });
 
@@ -298,7 +396,7 @@ describe('login, me and logout', () => {
 		const cookies = new TestCookies();
 		const res = await call(loginRoute.POST, '/api/auth/login', { method: 'POST', body, cookies });
 		expect(res.status).toBe(401);
-		expect(res.body.error).toBe("That email and password don't match.");
+		expect(res.body.error).toBe("That email or username and password don't match.");
 		expect(cookies.jar.has(SESSION_COOKIE)).toBe(false);
 	});
 
@@ -553,7 +651,8 @@ describe('invites', () => {
 	it('validates the new account', async () => {
 		const invite = await newInvite();
 		expect((await register(invite.code, { password: '1234567' })).status).toBe(400);
-		expect((await register(invite.code, { email: 'nope' })).status).toBe(400);
+		expect((await register(invite.code, { email: 'no' })).status).toBe(400);
+		expect((await register(invite.code, { email: 'has space' })).status).toBe(400);
 		expect((await register(invite.code, { name: ' ' })).status).toBe(400);
 		const dup = await register(invite.code, { email: 'HENRY@example.com' });
 		expect(dup.status).toBe(409);

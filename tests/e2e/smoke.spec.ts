@@ -3,8 +3,8 @@ import { gotoReady } from './helpers';
 
 test('home page loads with the app shell', async ({ page }) => {
 	await page.goto('/');
-	await expect(page).toHaveTitle('Mynu');
-	await expect(page.getByRole('heading', { level: 1, name: 'Mynu' })).toBeVisible();
+	await expect(page).toHaveTitle('Menu');
+	await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
 	await expect(page.getByRole('main')).toBeVisible();
 });
@@ -35,7 +35,7 @@ test('PWA manifest, icons and service worker are served', async ({ page, request
 	const res = await request.get(new URL(href!, page.url()).href);
 	expect(res.ok()).toBe(true);
 	const manifest = await res.json();
-	expect(manifest).toMatchObject({ name: 'Mynu', display: 'standalone', start_url: '/' });
+	expect(manifest).toMatchObject({ name: 'Menu', display: 'standalone', start_url: '/' });
 	for (const icon of manifest.icons) {
 		const file = await request.get(icon.src);
 		expect(file.ok(), icon.src).toBe(true);
@@ -53,7 +53,7 @@ test('PWA manifest, icons and service worker are served', async ({ page, request
 });
 
 test('the theme colour follows the saved theme from first paint', async ({ page }) => {
-	await page.addInitScript(() => localStorage.setItem('mynu-theme', 'dark'));
+	await page.addInitScript(() => localStorage.setItem('menu-theme', 'dark'));
 	await page.goto('/');
 	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 	await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1B1815');

@@ -18,7 +18,7 @@ export const actions: Actions = {
 		const db = getDb(platform);
 		if (!db)
 			return fail(503, {
-				error: "Mynu can't reach its database right now. Try again soon.",
+				error: "Menu can't reach its database right now. Try again soon.",
 				email: ''
 			});
 		const input = Object.fromEntries(await request.formData());

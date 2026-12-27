@@ -3,7 +3,7 @@ declare global {
 	namespace App {
 		// interface Error {}
 		interface Locals {
-			/** Set by the auth hook from the mynu_session cookie; null when signed out. */
+			/** Set by the auth hook from the menu_session cookie; null when signed out. */
 			user: {
 				id: string;
 				householdId: string;

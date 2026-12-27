@@ -29,14 +29,14 @@ Typical moments (inferred):
 
 ## Product Purpose
 
-Mynu is a recipe keeper and meal log that treats a household's cooking as
+Menu is a recipe keeper and meal log that treats a household's cooking as
 something to enjoy and remember rather than optimise. It is a recreation of the
-Mynu: Recipe Keeper & Meal Log app for the web at `menu.henrykhoanguyen.com`.
+Menu: Recipe Keeper & Meal Log app for the web at `menu.henrykhoanguyen.com`.
 
 Vision: every household has a living menu of dishes it actually cooks, a diary
 of what it ate, and a gentle nudge when it can't decide.
 
-Success (inferred): the household reaches for Mynu instead of scattered
+Success (inferred): the household reaches for Menu instead of scattered
 screenshots and notes when choosing, cooking, and remembering meals.
 
 ## Positioning
@@ -81,7 +81,7 @@ Core flows:
 
 ## Brand Commitments
 
-- Name: **Mynu**.
+- Name: **Menu**.
 - Handmade ceramic character, with three user-selectable themes: Warm Ceramic
   (default), Dark Kiln, and Monochrome Editorial. See DESIGN.md.
 - Voice (inferred): warm, plain, and brief, like a note left on the kitchen
