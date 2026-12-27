@@ -7,6 +7,14 @@ async function search(page: Page, text: string) {
 
 const grid = (page: Page) => page.getByRole('list', { name: 'Dishes' });
 const card = (page: Page, name: string) => grid(page).getByRole('button', { name });
+const cropper = (page: Page) => page.getByRole('dialog', { name: 'Frame it on the plate' });
+
+/** Width and height of a stored photo, decoded by the browser. */
+const decodedSize = (page: Page, url: string) =>
+	page.evaluate(async (src) => {
+		const bitmap = await createImageBitmap(await (await fetch(src)).blob());
+		return { width: bitmap.width, height: bitmap.height };
+	}, url);
 
 test('adds a dish with label, plate, tags, steps and a link, then reads it back', async ({
 	page
@@ -87,12 +95,16 @@ test('edits a dish and uploads a real cover photo', async ({ page }) => {
 
 	const form = page.locator('form#dish-form');
 	await form.getByLabel('Name', { exact: true }).fill(renamed);
-	// A real 640x480 PNG: the browser decodes it, shrinks it and re-encodes it.
+	// A real 640x480 PNG: the browser decodes it, crops it and re-encodes it.
 	await form.getByLabel('Cover photo').setInputFiles({
 		name: 'cover.png',
 		mimeType: 'image/png',
 		buffer: makePng(640, 480)
 	});
+	// Framing opens first; taking it as it is keeps the centred square.
+	await expect(cropper(page)).toBeVisible();
+	await cropper(page).getByRole('button', { name: 'Use photo' }).click();
+	await expect(cropper(page)).toBeHidden();
 	await expect(form.getByText('Uploads when you save.')).toBeVisible();
 	await page.getByRole('button', { name: 'Save changes' }).click();
 
@@ -108,12 +120,8 @@ test('edits a dish and uploads a real cover photo', async ({ page }) => {
 	const photo = await page.request.get(saved.coverUrl);
 	expect(photo.status()).toBe(200);
 	expect(photo.headers()['content-type']).toMatch(/^image\/(webp|jpeg)$/);
-	// The stored photo decodes, shrunk no larger than the original.
-	const decoded = await page.evaluate(async (url) => {
-		const bitmap = await createImageBitmap(await (await fetch(url)).blob());
-		return { width: bitmap.width, height: bitmap.height };
-	}, saved.coverUrl);
-	expect(decoded).toEqual({ width: 640, height: 480 });
+	// The stored photo decodes as the square that fits the plate's well.
+	expect(await decodedSize(page, saved.coverUrl)).toEqual({ width: 480, height: 480 });
 
 	// The cover shows on the menu card too.
 	await updated.getByRole('button', { name: 'Close' }).click();
@@ -122,6 +130,95 @@ test('edits a dish and uploads a real cover photo', async ({ page }) => {
 		'href',
 		saved.coverUrl
 	);
+});
+
+test('frames a cover photo on the plate, then re-frames the saved one', async ({ page }) => {
+	const dish = await addDish(page.request, {
+		name: `Banh mi ${token()}`,
+		plateStyle: 'sage-coupe'
+	});
+	await gotoReady(page, '/');
+	await search(page, dish.name);
+	await card(page, dish.name).click();
+	await page
+		.getByRole('dialog', { name: dish.name })
+		.getByRole('button', { name: 'Edit dish' })
+		.click();
+	const form = page.locator('form#dish-form');
+
+	await form.getByLabel('Cover photo').setInputFiles({
+		name: 'cover.png',
+		mimeType: 'image/png',
+		buffer: makePng(640, 480)
+	});
+	const crop = cropper(page);
+	await expect(crop).toBeVisible();
+	// The photo sits in the dish's own plate.
+	await expect(crop.locator('svg[data-plate]')).toHaveAttribute('data-plate', 'sage-coupe');
+	const photo = crop.locator('image[data-crop-photo]');
+	await expect(photo).toBeAttached();
+	const zoom = crop.getByRole('slider', { name: 'Zoom' });
+	await expect(zoom).toHaveValue('1');
+
+	await crop.getByRole('button', { name: 'Zoom in' }).click();
+	await expect(zoom).toHaveValue('1.25');
+	await zoom.fill('2');
+	await expect(crop.getByText('2.0×')).toBeVisible();
+
+	// Dragging moves the photo inside the well.
+	const before = Number(await photo.getAttribute('x'));
+	const stage = crop.locator('[data-photo-crop]');
+	const box = (await stage.boundingBox())!;
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 10, { steps: 4 });
+	await page.mouse.up();
+	await expect.poll(async () => Number(await photo.getAttribute('x'))).toBeGreaterThan(before);
+	await expect(zoom).toHaveValue('2');
+
+	await crop.getByRole('button', { name: 'Use photo' }).click();
+	await expect(crop).toBeHidden();
+	await expect(form.getByText('Uploads when you save.')).toBeVisible();
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	await expect(form).toBeHidden();
+
+	const sheet = page.getByRole('dialog', { name: dish.name });
+	await expect(sheet.getByRole('img', { name: `${dish.name} on its plate` })).toBeVisible();
+	let saved = await (await page.request.get(`/api/dishes/${dish.id}`)).json();
+	// 2x zoom on a 640x480 photo frames a 240px square of the original.
+	expect(await decodedSize(page, saved.coverUrl)).toEqual({ width: 240, height: 240 });
+
+	// Re-framing a saved cover starts from that photo; cancelling changes nothing.
+	await sheet.getByRole('button', { name: 'Edit dish' }).click();
+	await form.getByRole('button', { name: 'Adjust crop' }).click();
+	await expect(crop).toBeVisible();
+	await expect(photo).toBeAttached();
+	await expect(zoom).toHaveValue('1');
+	await crop.getByRole('button', { name: 'Cancel' }).click();
+	await expect(crop).toBeHidden();
+	await expect(form.getByText('Uploads when you save.')).toBeHidden();
+
+	await form.getByRole('button', { name: 'Adjust crop' }).click();
+	await expect(photo).toBeAttached();
+	await zoom.fill('2');
+	await crop.getByRole('button', { name: 'Reset' }).click();
+	await expect(zoom).toHaveValue('1');
+	await zoom.fill('2');
+	await crop.getByRole('button', { name: 'Use photo' }).click();
+	await expect(crop).toBeHidden();
+	await expect(form.getByText('Uploads when you save.')).toBeVisible();
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	await expect(form).toBeHidden();
+
+	const first = saved.coverUrl;
+	await expect
+		.poll(async () => (await (await page.request.get(`/api/dishes/${dish.id}`)).json()).coverUrl)
+		.not.toBe(first);
+	saved = await (await page.request.get(`/api/dishes/${dish.id}`)).json();
+	await expect(
+		sheet.getByRole('img', { name: `${dish.name} on its plate` }).locator('image')
+	).toHaveAttribute('href', saved.coverUrl);
+	expect(await decodedSize(page, saved.coverUrl)).toEqual({ width: 120, height: 120 });
 });
 
 test('searches, filters by label and by ingredient tag', async ({ page }) => {

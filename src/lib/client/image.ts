@@ -1,6 +1,7 @@
 // Shrinks a picked photo before upload: longest edge 1600px, WebP at 0.82
 // (JPEG where the browser can't export WebP from a canvas). Phone photos drop
 // from several MB to a few hundred KB, well under the server's 5 MB cap.
+// Cover photos can also be cropped to a square first, framed for the plate.
 
 export const MAX_EDGE = 1600;
 export const WEBP_QUALITY = 0.82;
@@ -88,6 +89,21 @@ function makeCanvas(width: number, height: number): Canvas {
 	};
 }
 
+async function encode(
+	canvas: Canvas,
+	quality: number
+): Promise<{ blob: Blob; mimeType: CompressedImage['mimeType'] }> {
+	// Browsers that can't export WebP quietly return PNG instead; check the type.
+	let blob = await canvas.encode('image/webp', quality);
+	let mimeType: CompressedImage['mimeType'] = 'image/webp';
+	if (!blob || blob.type !== 'image/webp') {
+		blob = await canvas.encode('image/jpeg', quality);
+		mimeType = 'image/jpeg';
+	}
+	if (!blob) throw new Error('This browser could not compress the photo.');
+	return { blob, mimeType };
+}
+
 /** Resizes and re-encodes `file` for upload. */
 export async function compressImage(
 	file: Blob,
@@ -99,16 +115,130 @@ export async function compressImage(
 		const canvas = makeCanvas(width, height);
 		canvas.context.imageSmoothingQuality = 'high';
 		canvas.context.drawImage(source.image, 0, 0, width, height);
-
-		// Browsers that can't export WebP quietly return PNG instead; check the type.
-		let blob = await canvas.encode('image/webp', quality);
-		let mimeType: CompressedImage['mimeType'] = 'image/webp';
-		if (!blob || blob.type !== 'image/webp') {
-			blob = await canvas.encode('image/jpeg', quality);
-			mimeType = 'image/jpeg';
-		}
-		if (!blob) throw new Error('This browser could not compress the photo.');
+		const { blob, mimeType } = await encode(canvas, quality);
 		return { blob, mimeType, width, height, byteSize: blob.size };
+	} finally {
+		source.close();
+	}
+}
+
+// --- Square crop --------------------------------------------------------------
+//
+// A crop is a square window on the photo. At zoom 1 it is the largest centred
+// square (cover fit: the short edge fills the frame); zooming shrinks it. The
+// offsets move the window's centre away from the photo's centre, as fractions
+// of the photo's width and height, and are always clamped so the window stays
+// inside the photo: the frame never shows an empty border.
+
+export const MIN_ZOOM = 1;
+export const MAX_ZOOM = 3;
+
+export type PhotoCrop = { zoom: number; offsetX: number; offsetY: number };
+
+export const DEFAULT_CROP: PhotoCrop = { zoom: 1, offsetX: 0, offsetY: 0 };
+
+export type CropRect = { sx: number; sy: number; sw: number; sh: number };
+
+const clamp = (value: number, min: number, max: number) =>
+	Math.min(max, Math.max(min, Number.isFinite(value) ? value : 0)) || 0; // no -0
+
+function checkSize(width: number, height: number) {
+	if (!(width > 0) || !(height > 0)) throw new RangeError('Image dimensions must be positive.');
+}
+
+export const clampZoom = (zoom: number) =>
+	Number.isFinite(zoom) ? clamp(zoom, MIN_ZOOM, MAX_ZOOM) : MIN_ZOOM;
+
+/** Keeps `crop` within the zoom range and its window inside a width x height photo. */
+export function clampPan(width: number, height: number, crop: PhotoCrop): PhotoCrop {
+	checkSize(width, height);
+	const zoom = clampZoom(crop.zoom);
+	const side = Math.min(width, height) / zoom;
+	const maxX = (width - side) / (2 * width);
+	const maxY = (height - side) / (2 * height);
+	return {
+		zoom,
+		offsetX: clamp(crop.offsetX, -maxX, maxX),
+		offsetY: clamp(crop.offsetY, -maxY, maxY)
+	};
+}
+
+/** The source square, in photo pixels, that `crop` frames. */
+export function computeCropRect(width: number, height: number, crop: PhotoCrop): CropRect {
+	const { zoom, offsetX, offsetY } = clampPan(width, height, crop);
+	const side = Math.min(width, height) / zoom;
+	return {
+		sx: clamp(width / 2 + offsetX * width - side / 2, 0, width - side),
+		sy: clamp(height / 2 + offsetY * height - side / 2, 0, height - side),
+		sw: side,
+		sh: side
+	};
+}
+
+/**
+ * Drags the photo by (dx, dy), measured as fractions of the frame: dragging
+ * right by a whole frame width moves the window left by its own width.
+ */
+export function panCrop(
+	width: number,
+	height: number,
+	crop: PhotoCrop,
+	dx: number,
+	dy: number
+): PhotoCrop {
+	const { zoom, offsetX, offsetY } = clampPan(width, height, crop);
+	const side = Math.min(width, height) / zoom;
+	return clampPan(width, height, {
+		zoom,
+		offsetX: offsetX - (dx * side) / width,
+		offsetY: offsetY - (dy * side) / height
+	});
+}
+
+/**
+ * Zooms to `zoom` keeping the photo point under (anchorX, anchorY) still,
+ * where the anchor is a fraction of the frame (0.5, 0.5 is its centre).
+ */
+export function zoomCrop(
+	width: number,
+	height: number,
+	crop: PhotoCrop,
+	zoom: number,
+	anchorX = 0.5,
+	anchorY = 0.5
+): PhotoCrop {
+	const before = computeCropRect(width, height, crop);
+	const next = clampZoom(zoom);
+	const side = Math.min(width, height) / next;
+	const px = before.sx + anchorX * before.sw;
+	const py = before.sy + anchorY * before.sh;
+	return clampPan(width, height, {
+		zoom: next,
+		offsetX: (px - anchorX * side + side / 2 - width / 2) / width,
+		offsetY: (py - anchorY * side + side / 2 - height / 2) / height
+	});
+}
+
+/** The output square's edge: the crop's own pixels, capped at `maxEdge`, never upscaled. */
+export function cropOutputSize(rect: CropRect, maxEdge = MAX_EDGE): number {
+	return Math.max(1, Math.min(maxEdge, Math.round(rect.sw)));
+}
+
+/** Crops `file` to the square `crop` frames, then resizes and re-encodes it for upload. */
+export async function cropAndCompressImage(
+	file: Blob,
+	crop: PhotoCrop,
+	{ maxEdge = MAX_EDGE, quality = WEBP_QUALITY } = {}
+): Promise<CompressedImage> {
+	const source = await decode(file);
+	try {
+		const rect = computeCropRect(source.width, source.height, crop);
+		const size = cropOutputSize(rect, maxEdge);
+		const canvas = makeCanvas(size, size);
+		canvas.context.imageSmoothingQuality = 'high';
+		canvas.context.drawImage(source.image, rect.sx, rect.sy, rect.sw, rect.sh, 0, 0, size, size);
+		const { blob, mimeType } = await encode(canvas, quality);
+		return { blob, mimeType, width: size, height: size, byteSize: blob.size };
 	} finally {
 		source.close();
 	}

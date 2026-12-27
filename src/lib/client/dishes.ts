@@ -3,7 +3,7 @@
 
 import { api, type ApiResult } from '$lib/api';
 import type { Dish, DishDetail, DishLink, LabelCount, Photo, TagCount } from '$lib/server/dishes';
-import { compressImage } from './image';
+import { compressImage, cropAndCompressImage, type PhotoCrop } from './image';
 
 export type { Dish, DishDetail, DishLink, LabelCount, Photo, TagCount };
 
@@ -66,6 +66,32 @@ export async function preparePhoto(file: Blob): Promise<PreparedPhoto> {
 		}
 		throw err instanceof Error ? err : new Error('That photo could not be read.');
 	}
+}
+
+/**
+ * Crops a cover photo to the square framed on its plate, then shrinks it like
+ * preparePhoto. If this browser can't crop, it falls back to preparePhoto and
+ * the plate centres the photo itself.
+ */
+export async function prepareCroppedPhoto(file: Blob, crop: PhotoCrop): Promise<PreparedPhoto> {
+	try {
+		const { blob, width, height } = await cropAndCompressImage(file, crop);
+		return { blob, width, height };
+	} catch {
+		return preparePhoto(file);
+	}
+}
+
+/** Downloads a saved photo so it can be cropped again. */
+export async function fetchPhoto(url: string): Promise<Blob> {
+	let response: Response;
+	try {
+		response = await fetch(url, { credentials: 'same-origin' });
+	} catch {
+		throw new Error("You're offline. Check your connection and try again.");
+	}
+	if (!response.ok) throw new Error('That photo couldn’t be loaded. Try again.');
+	return response.blob();
 }
 
 export type PhotoTarget = {
