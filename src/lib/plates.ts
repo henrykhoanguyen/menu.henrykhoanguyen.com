@@ -1,8 +1,11 @@
 // The ceramic plate catalog. Every dish sits on one of these; the dish stores
-// the plate id (dishes.plate_style) and shape (dishes.plate_shape). Colours
-// are drawn from the clay, sage and charcoal of DESIGN.md so a plate reads well
-// on Warm Ceramic, Dark Kiln and Monochrome grounds. Glazes stay earthy (the
-// One Glaze Rule): no blues or purples.
+// the plate id (dishes.plate_style) and shape (dishes.plate_shape), so ids are
+// forever: add plates, never rename or remove one.
+//
+// Plates are the one place colour runs free. The One Glaze Rule keeps the UI
+// chrome terracotta, but a shelf of handmade plates wants cobalt Delft, indigo
+// tokusa stripes, gold kintsugi and emerald drips, painted on the rim so the
+// pattern still reads with a dish photo in the well.
 //
 // Shared by the server (validation) and CeramicPlate.svelte (rendering), so
 // keep this file free of DOM and server imports.
@@ -18,9 +21,31 @@ export const PLATE_FINISHES = [
 	'crackle',
 	'terracotta',
 	'celadon',
-	'ink'
+	'ink',
+	'porcelain'
 ] as const;
 export type PlateFinish = (typeof PLATE_FINISHES)[number];
+
+/** Hand-painted (or gilded) decoration over the glaze. */
+export const PLATE_PATTERNS = [
+	'pinline',
+	'gilt',
+	'delft',
+	'tokusa',
+	'floral',
+	'azulejo',
+	'dots',
+	'loops',
+	'spatter',
+	'kintsugi',
+	'nerikomi',
+	'drip'
+] as const;
+export type PlatePattern = (typeof PLATE_PATTERNS)[number];
+
+/** Sculpted relief thrown or pressed into the rim. */
+export const PLATE_RELIEFS = ['fluted', 'beaded'] as const;
+export type PlateRelief = (typeof PLATE_RELIEFS)[number];
 
 export interface Plate {
 	id: string;
@@ -35,6 +60,13 @@ export interface Plate {
 	accent: string;
 	/** Fleck colour for speckled clays. */
 	speckle?: string;
+	/** Decoration over the glaze; most sit on the rim, clear of the well. */
+	pattern?: PlatePattern;
+	/** Main pattern colour: cobalt, gold leaf, the drip glaze. */
+	paint?: string;
+	/** Second pattern colour: leaves, tile centres, a reactive halo. */
+	paint2?: string;
+	relief?: PlateRelief;
 }
 
 export const PLATES: readonly Plate[] = [
@@ -45,7 +77,20 @@ export const PLATES: readonly Plate[] = [
 		finish: 'matte',
 		glaze: '#F4ECDF',
 		rim: '#C86446',
-		accent: '#E8DED1'
+		accent: '#E8DED1',
+		pattern: 'pinline',
+		paint: '#C86446'
+	},
+	{
+		id: 'delft-blue',
+		name: 'Delft Blue',
+		shape: 'round',
+		finish: 'porcelain',
+		glaze: '#F7F4EC',
+		rim: '#132C66',
+		accent: '#E4E2DA',
+		pattern: 'delft',
+		paint: '#0D2E78'
 	},
 	{
 		id: 'terracotta-rim',
@@ -55,6 +100,18 @@ export const PLATES: readonly Plate[] = [
 		glaze: '#FBF4EA',
 		rim: '#C86446',
 		accent: '#E9C7B5'
+	},
+	{
+		id: 'wildflower',
+		name: 'Wildflower',
+		shape: 'round',
+		finish: 'porcelain',
+		glaze: '#F6EAE3',
+		rim: '#D77E8C',
+		accent: '#EBD7CD',
+		pattern: 'floral',
+		paint: '#B5304F',
+		paint2: '#5D8245'
 	},
 	{
 		id: 'speckled-oat',
@@ -67,13 +124,37 @@ export const PLATES: readonly Plate[] = [
 		speckle: '#8C7A64'
 	},
 	{
+		id: 'cherry-dot',
+		name: 'Cherry Dot',
+		shape: 'round',
+		finish: 'porcelain',
+		glaze: '#FAF5EC',
+		rim: '#B3262E',
+		accent: '#EADFD2',
+		pattern: 'dots',
+		paint: '#A61D27'
+	},
+	{
 		id: 'sage-coupe',
 		name: 'Sage Coupe',
 		shape: 'coupe',
 		finish: 'matte',
 		glaze: '#DCE3D3',
 		rim: '#7C9070',
-		accent: '#C7D1BC'
+		accent: '#C7D1BC',
+		pattern: 'spatter',
+		paint: '#4E6444'
+	},
+	{
+		id: 'indigo-tokusa',
+		name: 'Tokusa Bowl',
+		shape: 'bowl',
+		finish: 'porcelain',
+		glaze: '#F4F1EA',
+		rim: '#152657',
+		accent: '#E2DFD6',
+		pattern: 'tokusa',
+		paint: '#10296A'
 	},
 	{
 		id: 'celadon-oval',
@@ -82,7 +163,20 @@ export const PLATES: readonly Plate[] = [
 		finish: 'celadon',
 		glaze: '#D5E0D2',
 		rim: '#9CB08F',
-		accent: '#BFD0BC'
+		accent: '#BFD0BC',
+		relief: 'fluted'
+	},
+	{
+		id: 'ribbon-scallop',
+		name: 'Ribbon Scallop',
+		shape: 'scalloped',
+		finish: 'porcelain',
+		glaze: '#F7F0E4',
+		rim: '#C2413A',
+		accent: '#E8DCCB',
+		pattern: 'loops',
+		paint: '#AE2824',
+		paint2: '#5E7F4E'
 	},
 	{
 		id: 'kiln-ink',
@@ -95,13 +189,40 @@ export const PLATES: readonly Plate[] = [
 		speckle: '#B3A89C'
 	},
 	{
+		id: 'kintsugi',
+		name: 'Kintsugi',
+		shape: 'soft-square',
+		finish: 'matte',
+		glaze: '#ECE5D8',
+		rim: '#BFB09A',
+		accent: '#D9CFBE',
+		speckle: '#9A8B78',
+		pattern: 'kintsugi',
+		paint: '#D4A73C'
+	},
+	{
 		id: 'raw-terracotta',
 		name: 'Raw Terracotta',
 		shape: 'round',
 		finish: 'terracotta',
 		glaze: '#C97A5A',
 		rim: '#A85A3E',
-		accent: '#D99272'
+		accent: '#D99272',
+		// White slip dots, Mediterranean style.
+		pattern: 'dots',
+		paint: '#F1E4CF'
+	},
+	{
+		id: 'azulejo',
+		name: 'Azulejo',
+		shape: 'soft-square',
+		finish: 'porcelain',
+		glaze: '#F5F1E6',
+		rim: '#12326E',
+		accent: '#E0DCCF',
+		pattern: 'azulejo',
+		paint: '#0F3684',
+		paint2: '#D9A23A'
 	},
 	{
 		id: 'scalloped-cream',
@@ -110,7 +231,20 @@ export const PLATES: readonly Plate[] = [
 		finish: 'rimmed',
 		glaze: '#FFFBF3',
 		rim: '#D9B48F',
-		accent: '#F1E4D0'
+		accent: '#F1E4D0',
+		pattern: 'gilt',
+		paint: '#C99A3A'
+	},
+	{
+		id: 'indigo-spatter',
+		name: 'Indigo Spatter',
+		shape: 'round',
+		finish: 'porcelain',
+		glaze: '#F2E3DA',
+		rim: '#1B2B5E',
+		accent: '#E6D2C6',
+		pattern: 'spatter',
+		paint: '#0E1D4C'
 	},
 	{
 		id: 'garden-scallop',
@@ -119,7 +253,22 @@ export const PLATES: readonly Plate[] = [
 		finish: 'striped',
 		glaze: '#F3F1E7',
 		rim: '#7C9070',
-		accent: '#A9B89E'
+		accent: '#9DB091',
+		pattern: 'floral',
+		paint: '#E39A2E',
+		paint2: '#5F7D4F'
+	},
+	{
+		id: 'nerikomi',
+		name: 'Nerikomi Swirl',
+		shape: 'coupe',
+		finish: 'porcelain',
+		glaze: '#EFE3D2',
+		rim: '#9E5B3F',
+		accent: '#E2D2BD',
+		pattern: 'nerikomi',
+		paint: '#B76A4A',
+		paint2: '#4A3B33'
 	},
 	{
 		id: 'crackle-bone',
@@ -131,22 +280,58 @@ export const PLATES: readonly Plate[] = [
 		accent: '#B5A48C'
 	},
 	{
+		id: 'emerald-drip',
+		name: 'Emerald Drip',
+		shape: 'coupe',
+		finish: 'porcelain',
+		glaze: '#E8DFCC',
+		rim: '#5B3A26',
+		accent: '#D6CBB4',
+		pattern: 'drip',
+		paint: '#1E5E4B',
+		paint2: '#6FA48A'
+	},
+	{
 		id: 'charcoal-tile',
 		name: 'Charcoal Tile',
 		shape: 'soft-square',
 		finish: 'matte',
 		glaze: '#3A342E',
 		rim: '#26221E',
-		accent: '#4A433C'
+		accent: '#4A433C',
+		relief: 'beaded'
+	},
+	{
+		id: 'blush-fluted',
+		name: 'Blush Fluted',
+		shape: 'bowl',
+		finish: 'matte',
+		glaze: '#EFCFC6',
+		rim: '#C9918A',
+		accent: '#E4BDB3',
+		relief: 'fluted'
 	},
 	{
 		id: 'editorial-stripe',
 		name: 'Editorial Stripe',
 		shape: 'round',
 		finish: 'striped',
-		glaze: '#FFFFFF',
+		// Off-white rather than #FFF, so the softbox highlight keeps its detail.
+		glaze: '#F6F5F1',
 		rim: '#111111',
-		accent: '#DDDDDD'
+		accent: '#D6D6D6'
+	},
+	{
+		id: 'pearl-gilt',
+		name: 'Pearl Gilt',
+		shape: 'oval',
+		finish: 'porcelain',
+		glaze: '#F8F5EF',
+		rim: '#D8CFC0',
+		accent: '#E9E4DA',
+		pattern: 'gilt',
+		paint: '#C99A3A',
+		relief: 'beaded'
 	},
 	{
 		id: 'honey-bowl',
@@ -155,7 +340,8 @@ export const PLATES: readonly Plate[] = [
 		finish: 'rimmed',
 		glaze: '#E8C68E',
 		rim: '#B8863F',
-		accent: '#F1D9AE'
+		accent: '#F1D9AE',
+		relief: 'fluted'
 	},
 	{
 		id: 'ash-bowl',

@@ -152,6 +152,10 @@ contrast drops below AA. Tailwind utilities read them: `bg-bg`, `bg-surface`,
 
 **The One Glaze Rule.** Terracotta is the only saturated UI colour. Food photos
 supply every other colour; never add blues, purples or extra accents.
+The one exception is the plate catalog (`src/lib/plates.ts`): plates are
+handmade objects, not chrome, so their glazes and painted patterns may use
+cobalt, indigo, emerald, ochre or gold. Buttons, tabs, focus rings and every
+other piece of UI stay terracotta.
 
 **The Token-Only Rule.** Components use semantic tokens (`bg-surface`,
 `text-muted`), never raw hex or Tailwind palette colours (`bg-orange-500`), so

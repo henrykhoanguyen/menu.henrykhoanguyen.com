@@ -8,7 +8,10 @@
 // ray-marched shadows, cavity ambient occlusion, and a GGX-style glaze
 // reflection of the softbox. Glazes pool in the well, thin and break on the
 // lip, and carry their finish (iron speckle, crazing, painted bands, raw
-// terracotta). Rendered at 2x and box-filtered down.
+// terracotta). Over the glaze go hand-painted patterns (Delft, tokusa,
+// florals, tiles, spatter, gold leaf) and clay effects (nerikomi, kiln drips),
+// and sculpted rims (flutes, beads) are thrown into the heightfield itself.
+// Rendered at 2x and box-filtered down.
 //
 // Run: node scripts/generate-plates.mjs [plate-id ...]   (needs devDependency sharp)
 
@@ -106,6 +109,331 @@ function voronoiEdge(x, y, seed) {
 	return f2 - f1;
 }
 
+// --- Decoration ----------------------------------------------------------------
+
+const OCHRE = hex('#C9962E');
+const WHITE = [1, 1, 1];
+
+/** Coverage of a signed distance (negative inside), antialiased over about a pixel. */
+const fill = (d, aa = PX * 1.2) => 1 - smooth(-aa, aa, d);
+const ellipse = (x, y, a, b) => (Math.hypot(x / a, y / b) - 1) * Math.min(a, b);
+
+/** Where a plate's rim decoration sits, in extent. */
+function bandOf(shape) {
+	const w = WELL_RATIO[shape];
+	const wallEnd = shape === 'bowl' ? 0.94 : w + Math.min(0.11, (1 - w) * 0.45);
+	// Just outside the well clip, so a dish photo never hides the pattern. A
+	// coupe's rim is narrow, so its decoration reaches a little into the well.
+	return { w, wallEnd, r0: Math.min(w + 0.02, 0.8) };
+}
+
+/** An even repeat count for motifs about `size` radii apart at extent e. */
+const repeats = (e, size) => Math.max(4, 2 * Math.round((Math.PI * e) / size));
+
+/** Motif `k` of `n` around the plate, and the point's offset from its centre (radii). */
+function cell(ang, e, n, offset = 0) {
+	const t = (ang / (2 * Math.PI)) * n + offset;
+	const k = Math.round(t);
+	return { k: ((k % n) + n) % n, lx: ((t - k) * 2 * Math.PI * e) / n };
+}
+
+/** Gold-filled cracks, as coverage 0..1. Shared by the paint and the heightfield. */
+function kintsugiVein(px, py, seed) {
+	const wx = px + fbm(px * 3, py * 3, seed + 91, 3) * 0.12;
+	const wy = py + fbm(px * 3, py * 3, seed + 93, 3) * 0.12;
+	const mask = smooth(-0.12, 0.12, fbm(px * 1.4, py * 1.4, seed + 97, 2) + 0.05);
+	const big = voronoiEdge(wx * 2.4 + 7, wy * 2.4 + 3, seed + 95);
+	const w1 = 0.05 * (0.75 + 0.5 * valueNoise(px * 7, py * 7, seed + 103));
+	const fine = voronoiEdge(wx * 6 + 1, wy * 6 + 5, seed + 99);
+	const maskF = smooth(0.05, 0.25, fbm(px * 2.3, py * 2.3, seed + 101, 2)) * mask;
+	return Math.max(
+		(1 - smooth(w1 * 0.55, w1, big)) * mask,
+		(1 - smooth(0.035, 0.06, fine)) * maskF * 0.9
+	);
+}
+
+/** Height added by a sculpted rim (flutes, beads) or proud kintsugi gold. */
+function reliefHeight(plate, band, e, ang, px, py, seed) {
+	let h = 0;
+	if (plate.relief === 'fluted') {
+		// Concave flutes meeting in crisp ridges, fading out before the lip.
+		const a = band.r0 + 0.005;
+		const m = smooth(a, a + 0.04, e) * (1 - smooth(0.93, 0.962, e));
+		const t = (ang / (2 * Math.PI)) * repeats(0.85, 0.075);
+		const s = t - Math.round(t);
+		h += m * 0.0045 * (4 * s * s - 0.33);
+	} else if (plate.relief === 'beaded') {
+		// A string of pressed pearls just inside the lip.
+		const at = 0.926;
+		const br = 0.017;
+		const { lx } = cell(ang, e, repeats(at, br * 2.3));
+		const d2 = br * br - lx * lx - (e - at) ** 2;
+		if (d2 > 0) h += Math.sqrt(d2) * 0.6;
+	}
+	if (plate.pattern === 'kintsugi') h += kintsugiVein(px, py, seed) * 0.0007;
+	return h;
+}
+
+/**
+ * Paints the plate's pattern over its glaze. Returns the new albedo and how
+ * much of the point is gold leaf (shaded as metal).
+ */
+function decorate(plate, c) {
+	const { px, py, e, ang, band, seed, P, P2 } = c;
+	const { r0, wallEnd } = band;
+	let base = c.base;
+	let metal = 0;
+	// Brushwork: wavering edges, and pigment laid on thicker in some strokes
+	// than others (a tone change, not a thinner coat, so cobalt stays deep).
+	const wob = fbm(px * 55, py * 55, seed + 73, 2) * 0.0035;
+	const brush = 1 + 0.28 * fbm(px * 26, py * 26, seed + 71, 2);
+	const paint = (col, amt) => {
+		if (amt > 0) base = mix3(base, scale3(col, brush), clamp(amt) * 0.96);
+	};
+	const gild = (amt) => {
+		if (amt <= 0) return;
+		base = mix3(base, P, clamp(amt));
+		metal = Math.max(metal, clamp(amt));
+	};
+	const ring = (at, half) => fill(Math.abs(e - at + wob) - half);
+	const wash = mix3(P, WHITE, 0.4);
+
+	switch (plate.pattern) {
+		case 'pinline':
+			paint(P, ring(0.957, 0.009) + ring(wallEnd + 0.018, 0.003));
+			break;
+		case 'gilt':
+			gild(
+				smooth(0.946, 0.954, e + wob * 0.3) + ring(Math.max(r0 + 0.01, wallEnd + 0.012), 0.0024)
+			);
+			break;
+		case 'delft': {
+			paint(P, ring(0.952, 0.016) + ring(0.922, 0.0032) + ring(r0 + 0.006, 0.0038));
+			const a = r0 + 0.024;
+			const b = 0.906;
+			const rm = (a + b) / 2;
+			const hh = (b - a) / 2;
+			if (hh < 0.01) break;
+			const { k, lx } = cell(ang, e, repeats(rm, hh * 2.1));
+			const ly = e - rm;
+			if (k % 2 === 0) {
+				// Four-petalled flower: a pale wash, outlined in full cobalt.
+				let d = 9;
+				for (let j = 0; j < 4; j++) {
+					const phi = ((j + 0.5) * Math.PI) / 2;
+					const u = lx * Math.cos(phi) + ly * Math.sin(phi);
+					const v = -lx * Math.sin(phi) + ly * Math.cos(phi);
+					d = Math.min(d, ellipse(u - hh * 0.5, v, hh * 0.5, hh * 0.26));
+				}
+				paint(wash, fill(d + wob) * 0.85);
+				paint(P, fill(Math.abs(d + wob) - 0.0036));
+				paint(P, fill(Math.hypot(lx, ly) - hh * 0.18 + wob));
+			} else {
+				// A sprig: three berries on a curling stem.
+				const stem = Math.abs(lx - Math.sin((ly / hh) * 2.2) * hh * 0.18) - 0.0032;
+				paint(P, fill(stem + wob) * (1 - smooth(hh * 0.7, hh * 0.75, Math.abs(ly))));
+				for (const [bx, by] of [
+					[0.34, -0.42],
+					[-0.36, 0.05],
+					[0.3, 0.5]
+				])
+					paint(P, fill(Math.hypot(lx - bx * hh, ly - by * hh) - hh * 0.17 + wob));
+			}
+			break;
+		}
+		case 'tokusa': {
+			// Japanese horsetail stripes: alternating bold and fine radial lines.
+			paint(P, ring(0.955, 0.013) + ring(r0 + 0.004, 0.0035));
+			const a = r0 + 0.02;
+			const b = 0.934;
+			const zone = smooth(a, a + 0.004, e) * (1 - smooth(b - 0.004, b, e));
+			const n = repeats(0.8, 0.034);
+			const t =
+				(ang / (2 * Math.PI)) * n +
+				fbm(e * 6 + Math.cos(ang) * 3, Math.sin(ang) * 3, seed + 81, 2) * 0.12;
+			const k = Math.round(t);
+			const lx = ((t - k) * 2 * Math.PI * e) / n;
+			const half = k % 2 === 0 ? 0.009 : 0.0034;
+			paint(P, fill(Math.abs(lx) - half + wob) * zone);
+			break;
+		}
+		case 'floral': {
+			paint(P, ring(0.958, 0.008));
+			const a = r0 + 0.006;
+			const b = 0.94;
+			const rm = (a + b) / 2;
+			const hh = (b - a) / 2;
+			if (hh < 0.01) break;
+			const { k, lx } = cell(ang, e, repeats(rm, hh * 2));
+			const ly = e - rm;
+			if (k % 2 === 0) {
+				// Five round petals, deeper towards the heart, with an ochre eye.
+				const r = Math.hypot(lx, ly);
+				let d = 9;
+				for (let j = 0; j < 5; j++) {
+					const phi = (j * 2 * Math.PI) / 5 + k * 0.7;
+					d = Math.min(
+						d,
+						Math.hypot(lx - Math.cos(phi) * hh * 0.5, ly - Math.sin(phi) * hh * 0.5) - hh * 0.42
+					);
+				}
+				const petal = mix3(scale3(P, 0.78), mix3(P, WHITE, 0.3), clamp(r / (hh * 0.85)));
+				paint(petal, fill(d + wob) * 0.95);
+				paint(OCHRE, fill(r - hh * 0.2 + wob));
+			} else {
+				// A pair of leaves with pale veins.
+				for (const side of [-1, 1]) {
+					const ca = Math.cos(side * 0.55);
+					const sa = Math.sin(side * 0.55);
+					const x0 = lx - side * hh * 0.42;
+					const u = x0 * ca + ly * sa;
+					const v = -x0 * sa + ly * ca;
+					const leaf = ellipse(u, v, hh * 0.56, hh * 0.24);
+					paint(P2, fill(leaf + wob) * 0.95);
+					paint(mix3(P2, WHITE, 0.45), fill(Math.abs(v) - 0.0012) * fill(leaf + hh * 0.06) * 0.7);
+				}
+				paint(P, fill(Math.hypot(lx, ly) - hh * 0.08 + wob));
+			}
+			break;
+		}
+		case 'azulejo': {
+			// A border of painted tiles: cobalt corners and diamond, ochre heart.
+			paint(P, ring(0.957, 0.011) + ring(r0 + 0.004, 0.0035));
+			const a = r0 + 0.017;
+			const b = 0.936;
+			const rm = (a + b) / 2;
+			const hh = (b - a) / 2;
+			if (hh < 0.01) break;
+			const n = repeats(rm, hh * 2);
+			const { k, lx } = cell(ang, e, n);
+			const u = lx / ((Math.PI * e) / n);
+			const v = (e - rm) / hh;
+			if (Math.abs(v) >= 1) break;
+			const tile = 1 - smooth(0.89, 0.92, Math.max(Math.abs(u), Math.abs(v)));
+			const corner = Math.hypot(1 - Math.abs(u), 1 - Math.abs(v)) - 0.48;
+			const diamond = Math.abs(Math.abs(u) + Math.abs(v) - 0.64) - 0.07;
+			const inner = Math.abs(u) + Math.abs(v) - 0.5;
+			const dot = Math.hypot(u, v) - 0.22;
+			// Tile space is about 1/hh units per radius; widen the edge to match.
+			const tileFill = (d) => fill(d * hh + wob);
+			paint(wash, tileFill(inner) * 0.6 * tile);
+			paint(P, Math.max(tileFill(corner), tileFill(diamond)) * tile);
+			paint(k % 2 ? OCHRE : P2, tileFill(dot) * tile);
+			break;
+		}
+		case 'dots': {
+			// Fat brushed dots wrapping over the lip, with seed dots between.
+			const at = 0.9;
+			const rad = 0.085;
+			const n = repeats(at, rad * 2.9);
+			const { k, lx } = cell(ang, e, n);
+			const jit = (hash2(k, 1, seed + 121) - 0.5) * 0.012;
+			const d =
+				Math.hypot(lx, e - at - jit) -
+				rad * (0.95 + 0.1 * hash2(k, 2, seed + 121)) +
+				fbm(px * 30, py * 30, seed + 123, 2) * 0.006;
+			// Paint pools at the dot's edge and reads deeper there.
+			const edge = 1 - smooth(0, 0.014, -d);
+			paint(mix3(P, scale3(P, 0.72), edge * 0.6), fill(d));
+			const { lx: lx2 } = cell(ang, e, n, 0.5);
+			const seedAt = Math.min(r0 + 0.03, at - rad - 0.025);
+			paint(P, fill(Math.hypot(lx2, e - seedAt) - 0.012 + wob));
+			break;
+		}
+		case 'loops': {
+			// A red ribbon waving round the rim, curling into a loop at each dip,
+			// with a green seed in every lobe.
+			paint(P, ring(0.958, 0.007));
+			const n = 14;
+			const rc = Math.max(r0 + 0.12, 0.87);
+			const A = 0.022;
+			const lr = 0.032;
+			const eL = rc + A * Math.cos(n * ang);
+			const slope = (A * n * Math.sin(n * ang)) / e;
+			const line = Math.abs(e - eL + wob) / Math.sqrt(1 + slope * slope) - 0.01;
+			const { lx } = cell(ang, e, n, 0.5);
+			const loop = Math.abs(Math.hypot(lx, e - (rc - A - lr + 0.004)) - lr + wob) - 0.0095;
+			paint(P, fill(Math.min(line, loop)));
+			const { lx: lx2 } = cell(ang, e, n);
+			paint(P2, fill(Math.hypot(lx2, e - (rc - 0.006)) - 0.012 + wob));
+			break;
+		}
+		case 'spatter': {
+			// Flicked from a loaded brush: blots, drops and mist, thickest at the rim.
+			const dens = 0.3 + 0.7 * smooth(0.4, 0.95, e);
+			let amt = 0;
+			for (const [size, density, sz, s0] of [
+				[0.09, 0.3, 0.026, 131],
+				[0.035, 0.42, 0.011, 137],
+				[0.016, 0.5, 0.0045, 141]
+			]) {
+				const cx = Math.floor(px / size);
+				const cy = Math.floor(py / size);
+				for (let j = -1; j <= 1; j++)
+					for (let i = -1; i <= 1; i++) {
+						const hx = cx + i;
+						const hy = cy + j;
+						if (hash2(hx, hy, seed + s0) > density * dens) continue;
+						const sx = (hx + hash2(hx, hy, seed + s0 + 1)) * size;
+						const sy = (hy + hash2(hx, hy, seed + s0 + 2)) * size;
+						const r = sz * (0.35 + hash2(hx, hy, seed + s0 + 3) ** 2 * 0.9);
+						const ragged = 1 + 0.28 * valueNoise((px - sx) / r, (py - sy) / r, seed + s0 + 4);
+						amt = Math.max(amt, fill(Math.hypot(px - sx, py - sy) - r * ragged));
+					}
+			}
+			paint(P, amt * 0.95);
+			break;
+		}
+		case 'kintsugi':
+			gild(kintsugiVein(px, py, seed));
+			break;
+		case 'nerikomi': {
+			// Coloured clays wedged together and thrown: the layers spiral with the wheel.
+			const sw = ang + 2.4 * e;
+			const xr = e * Math.cos(sw);
+			const yr = e * Math.sin(sw);
+			const q =
+				xr * 1.6 +
+				yr * 0.4 +
+				fbm(xr * 1.7, yr * 1.7, seed + 111, 4) * 1.1 +
+				fbm(xr * 7, yr * 7, seed + 113, 2) * 0.08;
+			const f = q * 2.4 - Math.floor(q * 2.4);
+			const clay = smooth(0, 0.03, f) * (1 - smooth(0.24, 0.27, f));
+			const dark = smooth(0.3, 0.32, f) * (1 - smooth(0.37, 0.39, f));
+			base = mix3(base, scale3(P, 0.92 + c.mottle * 0.1), clay);
+			base = mix3(base, P2, dark);
+			break;
+		}
+		case 'drip': {
+			// A reactive glaze poured over the rim, running down into the well in
+			// tongues, with a pale halo where it thins and breaking to iron on the lip.
+			const m = 30;
+			const t = (ang / (2 * Math.PI)) * m;
+			const k0 = Math.floor(t);
+			let drip = 0;
+			for (let j = -1; j <= 1; j++) {
+				const kk = k0 + j;
+				const k = ((kk % m) + m) % m;
+				const pos = kk + 0.2 + hash2(k, 3, seed + 131) * 0.6;
+				const dx = ((t - pos) * 2 * Math.PI * e) / m;
+				const width = 0.012 + hash2(k, 5, seed + 131) * 0.018;
+				const len = 0.02 + hash2(k, 7, seed + 131) ** 2 * 0.17;
+				const x = dx / width;
+				if (Math.abs(x) < 1) drip = Math.max(drip, len * Math.sqrt(1 - x * x));
+			}
+			const edge =
+				wallEnd - 0.005 - drip + fbm(Math.cos(ang) * 8, Math.sin(ang) * 8, seed + 133, 3) * 0.012;
+			const cov = smooth(edge - 0.004, edge + 0.004, e);
+			const halo = 1 - smooth(0, 0.03, e - edge);
+			const vari = clamp(halo * 0.8 + fbm(px * 12, py * 12, seed + 135, 3) * 0.6 + 0.1);
+			base = mix3(base, mix3(P, P2, vari * 0.6), cov);
+			base = mix3(base, c.rimC, c.edgeBand * 0.6);
+			break;
+		}
+	}
+	return { base, metal };
+}
+
 /** Separable box blur, run three times: close to a gaussian. */
 function blur(src, radius) {
 	let a = Float32Array.from(src);
@@ -174,7 +502,8 @@ const FINISH = {
 	crackle: { rough: 0.2, spec: 0.85 },
 	terracotta: { rough: 0.85, spec: 0.06 },
 	celadon: { rough: 0.14, spec: 1 },
-	ink: { rough: 0.12, spec: 1 }
+	ink: { rough: 0.12, spec: 1 },
+	porcelain: { rough: 0.2, spec: 0.7 }
 };
 
 /** Brightness of the softbox (plus a dim studio) seen along reflected ray r. */
@@ -203,13 +532,15 @@ function softbox(r, rough) {
 function render(plate, shape) {
 	const seed = seedOf(plate.id);
 	const fin = FINISH[plate.finish];
-	const w = WELL_RATIO[shape];
-	const wallEnd = shape === 'bowl' ? 0.94 : w + Math.min(0.11, (1 - w) * 0.45);
+	const band = bandOf(shape);
+	const { w, wallEnd } = band;
 
 	const glaze = hex(plate.glaze);
 	const rimC = hex(plate.rim);
 	const accent = hex(plate.accent);
 	const speck = plate.speckle ? hex(plate.speckle) : rimC;
+	const P = hex(plate.paint ?? plate.rim);
+	const P2 = hex(plate.paint2 ?? plate.accent);
 	const glossy = fin.spec > 0.5;
 
 	// 1. Heightfield and coverage.
@@ -244,6 +575,7 @@ function render(plate, shape) {
 			h +=
 				valueNoise(px * 420, py * 420, seed + 13) *
 				(plate.finish === 'terracotta' ? 0.00045 : 0.00012);
+			h += reliefHeight(plate, band, ec, ang, px, py, seed);
 			height[i] = mix(TABLE, h, Math.min(1, cover));
 		}
 
@@ -339,7 +671,7 @@ function render(plate, shape) {
 				}
 				case 'striped': {
 					const bandA = 1 - smooth(0.015, 0.024, Math.abs(e - 0.912 - wobble * 0.4));
-					const bandB = 1 - smooth(0.004, 0.009, Math.abs(e - 0.85 - wobble * 0.4));
+					const bandB = 1 - smooth(0.006, 0.011, Math.abs(e - 0.85 - wobble * 0.4));
 					const brush = 0.75 + 0.25 * fbm(angle * 40, e * 8, seed + 33, 2);
 					base = mix3(base, scale3(accent, 0.95), bandA * brush);
 					base = mix3(base, rimC, bandB * brush);
@@ -410,6 +742,26 @@ function render(plate, shape) {
 			if (plate.finish !== 'rimmed' && plate.finish !== 'ink')
 				base = mix3(base, mix3(rimC, base, 0.25), edgeBand * (0.75 + wobble * 10));
 
+			let metal = 0;
+			if (plate.pattern) {
+				const painted = decorate(plate, {
+					px,
+					py,
+					e,
+					ang: angle,
+					band,
+					seed,
+					P,
+					P2,
+					rimC,
+					base,
+					mottle,
+					edgeBand
+				});
+				base = painted.base;
+				metal = painted.metal;
+			}
+
 			// Lighting.
 			const ndl = n[0] * KEY[0] + n[1] * KEY[1] + n[2] * KEY[2];
 			const ndf = Math.max(0, n[0] * FILL[0] + n[1] * FILL[1] + n[2] * FILL[2]);
@@ -423,11 +775,16 @@ function render(plate, shape) {
 			const fres = 0.04 + 0.96 * Math.pow(1 - n[2], 5);
 			const refl = softbox(r, rough) * spec * (fres * 6 + 0.12) * mix(0.5, 1, shadow[i]) * ao;
 
+			// Gold leaf: a dim, coloured diffuse and a sharp, coloured reflection.
+			const goldRefl = metal > 0 ? softbox(r, 0.2) * mix(0.5, 1, shadow[i]) * ao : 0;
+
 			for (let c = 0; c < 3; c++) {
-				const v = base[c] * diffuse * ao + refl;
-				// Gentle highlight shoulder, like a well-exposed studio frame.
-				const t = v / (1 + v * 0.18);
-				rgba[o + c] = t * 1.12;
+				let v = base[c] * diffuse * ao + refl;
+				if (metal > 0) v = mix(v, base[c] * (diffuse * ao * 0.55 + goldRefl * 0.9 + 0.12), metal);
+				// Gentle highlight shoulder, like a well-exposed studio frame, rolling
+				// off smoothly so white glazes keep their highlight detail.
+				const t = (v / (1 + v * 0.18)) * 1.12;
+				rgba[o + c] = t < 0.82 ? t : 0.82 + 0.18 * (1 - Math.exp(-(t - 0.82) / 0.18));
 			}
 			// Antialiased lip over the ground shadow (premultiplied).
 			for (let c = 0; c < 3; c++) rgba[o + c] = rgba[o + c] * cover;

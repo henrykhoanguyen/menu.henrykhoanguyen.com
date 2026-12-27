@@ -5,6 +5,8 @@ import {
 	DEFAULT_PLATE_ID,
 	PLATES,
 	PLATE_FINISHES,
+	PLATE_PATTERNS,
+	PLATE_RELIEFS,
 	PLATE_SHAPES,
 	WELL_RATIO,
 	getPlate,
@@ -19,11 +21,47 @@ import {
 const HEX = /^#[0-9A-F]{6}$/i;
 
 describe('plate catalog', () => {
-	it('has at least 14 plates with unique ids', () => {
+	it('has unique ids, filling whole rows of the 4-column picker', () => {
 		const ids = PLATES.map((p) => p.id);
-		expect(ids.length).toBeGreaterThanOrEqual(14);
+		expect(ids.length).toBeGreaterThanOrEqual(24);
+		expect(ids.length % 4).toBe(0);
 		expect(new Set(ids).size).toBe(ids.length);
 		for (const id of ids) expect(id).toMatch(/^[a-z]+(-[a-z]+)*$/);
+	});
+
+	it('keeps every plate id saved dishes may already use', () => {
+		for (const id of [
+			'linen-round',
+			'terracotta-rim',
+			'speckled-oat',
+			'sage-coupe',
+			'celadon-oval',
+			'kiln-ink',
+			'raw-terracotta',
+			'scalloped-cream',
+			'garden-scallop',
+			'crackle-bone',
+			'charcoal-tile',
+			'editorial-stripe',
+			'honey-bowl',
+			'ash-bowl',
+			'clay-platter',
+			'moss-crackle'
+		])
+			expect(isValidPlateStyle(id), id).toBe(true);
+	});
+
+	it('uses every pattern and relief, each pattern with a paint colour', () => {
+		for (const plate of PLATES) {
+			if (plate.pattern !== undefined) {
+				expect(PLATE_PATTERNS).toContain(plate.pattern);
+				expect(plate.paint, plate.id).toMatch(HEX);
+			}
+			if (plate.paint2 !== undefined) expect(plate.paint2).toMatch(HEX);
+			if (plate.relief !== undefined) expect(PLATE_RELIEFS).toContain(plate.relief);
+		}
+		expect(new Set(PLATES.map((p) => p.pattern).filter(Boolean))).toEqual(new Set(PLATE_PATTERNS));
+		expect(new Set(PLATES.map((p) => p.relief).filter(Boolean))).toEqual(new Set(PLATE_RELIEFS));
 	});
 
 	it('uses only known shapes and finishes, and covers all of them', () => {
@@ -93,7 +131,7 @@ describe('plate photographs', () => {
 		expect(plateImageUrl(null, null)).toBe(plateImageUrl(DEFAULT_PLATE_ID));
 	});
 
-	it('has a 512x512 WebP with transparency for every plate in every shape', () => {
+	it('has a lean 512x512 WebP with transparency for every plate in every shape', () => {
 		let total = 0;
 		for (const plate of PLATES)
 			for (const shape of PLATE_SHAPES) {
@@ -106,9 +144,12 @@ describe('plate photographs', () => {
 				expect(bytes[20] & 0x10).toBe(0x10);
 				expect(bytes.readUIntLE(24, 3) + 1).toBe(512);
 				expect(bytes.readUIntLE(27, 3) + 1).toBe(512);
-				total += statSync(path).size;
+				const size = statSync(path).size;
+				expect(size, `${plate.id}/${shape}`).toBeLessThan(72 * 1024);
+				total += size;
 			}
-		expect(total).toBeLessThan(3 * 1024 * 1024);
+		// About 24 KB a photograph on average; budget 32 KB.
+		expect(total).toBeLessThan(PLATES.length * PLATE_SHAPES.length * 32 * 1024);
 	});
 
 	it('measures extent so the outline is 1 and the well is WELL_RATIO', () => {
