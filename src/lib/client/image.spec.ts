@@ -1,16 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
 	DEFAULT_CROP,
 	MAX_EDGE,
+	MAX_UPLOAD_BYTES,
 	MAX_ZOOM,
 	WEBP_QUALITY,
 	clampPan,
 	clampZoom,
 	computeCropRect,
+	cropAndCompressImage,
 	cropOutputSize,
+	encodeCanvas,
 	fitWithin,
 	panCrop,
 	zoomCrop,
+	type Canvas,
 	type CropRect
 } from './image';
 
@@ -192,5 +196,116 @@ describe('cropOutputSize', () => {
 		);
 		expect(cropOutputSize(computeCropRect(4000, 4000, DEFAULT_CROP), 1200)).toBe(1200);
 		expect(cropOutputSize({ sx: 0, sy: 0, sw: 0.2, sh: 0.2 })).toBe(1);
+	});
+});
+
+/** A canvas whose encoder answers each requested type with `answer(type)`. */
+function fakeCanvas(answer: (type: string) => string | null) {
+	const requested: string[] = [];
+	const canvas: Canvas = {
+		context: {} as Canvas['context'],
+		encode: async (type) => {
+			requested.push(type);
+			const got = answer(type);
+			return got ? new Blob(['x'], { type: got }) : null;
+		}
+	};
+	return { canvas, requested };
+}
+
+describe('encodeCanvas', () => {
+	it('prefers WebP, with or without alpha', async () => {
+		for (const preserveAlpha of [false, true]) {
+			const { canvas, requested } = fakeCanvas((type) => type);
+			const { mimeType } = await encodeCanvas(canvas, 0.8, preserveAlpha);
+			expect(mimeType).toBe('image/webp');
+			expect(requested).toEqual(['image/webp']);
+		}
+	});
+
+	it('falls back to JPEG for an opaque photo when WebP is missing', async () => {
+		// Browsers without WebP export hand back a PNG instead.
+		const { canvas, requested } = fakeCanvas((type) =>
+			type === 'image/webp' ? 'image/png' : type
+		);
+		const { blob, mimeType } = await encodeCanvas(canvas, 0.8);
+		expect(mimeType).toBe('image/jpeg');
+		expect(blob.type).toBe('image/jpeg');
+		expect(requested).toEqual(['image/webp', 'image/jpeg']);
+	});
+
+	it('keeps transparency as PNG, never JPEG, when WebP is missing', async () => {
+		const { canvas, requested } = fakeCanvas((type) =>
+			type === 'image/webp' ? 'image/png' : type
+		);
+		const { blob, mimeType } = await encodeCanvas(canvas, 0.8, true);
+		expect(mimeType).toBe('image/png');
+		expect(blob.type).toBe('image/png');
+		// The PNG the browser already made is used as it is.
+		expect(requested).toEqual(['image/webp']);
+	});
+
+	it('asks for PNG when the WebP export fails outright', async () => {
+		const { canvas, requested } = fakeCanvas((type) => (type === 'image/webp' ? null : type));
+		expect((await encodeCanvas(canvas, 0.8, true)).mimeType).toBe('image/png');
+		expect(requested).toEqual(['image/webp', 'image/png']);
+	});
+
+	it('throws when nothing can be encoded', async () => {
+		const { canvas } = fakeCanvas(() => null);
+		await expect(encodeCanvas(canvas, 0.8, true)).rejects.toThrow(/could not compress/);
+	});
+});
+
+describe('cropAndCompressImage with preserveAlpha', () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	/** Canvases that can't export WebP and make PNGs of 4 bytes a pixel. */
+	function stubCanvas() {
+		const cleared: number[][] = [];
+		const draws: number[][] = [];
+		vi.stubGlobal('createImageBitmap', async () => ({ width: 2000, height: 2000, close() {} }));
+		vi.stubGlobal(
+			'OffscreenCanvas',
+			class {
+				constructor(
+					readonly width: number,
+					readonly height: number
+				) {}
+				getContext() {
+					return {
+						clearRect: (...args: number[]) => cleared.push(args),
+						drawImage: (_image: unknown, ...args: number[]) => draws.push(args)
+					};
+				}
+				async convertToBlob({ type }: { type: string }) {
+					const png = type === 'image/png' || type === 'image/webp';
+					const size = png ? this.width * this.height * 4 : 10;
+					return new Blob([new Uint8Array(size)], { type: png ? 'image/png' : type });
+				}
+			}
+		);
+		return { cleared, draws };
+	}
+
+	it('exports a transparent PNG and steps down until it fits the upload cap', async () => {
+		const { cleared, draws } = stubCanvas();
+		const result = await cropAndCompressImage(new Blob(['x']), DEFAULT_CROP, {
+			preserveAlpha: true
+		});
+		expect(result.mimeType).toBe('image/png');
+		// 1600² and 1200² PNGs are over 5 MB; 900² fits.
+		expect(result.width).toBe(900);
+		expect(result.height).toBe(900);
+		expect(result.byteSize).toBeLessThanOrEqual(MAX_UPLOAD_BYTES);
+		expect(cleared).toHaveLength(3);
+		expect(draws.at(-1)).toEqual([0, 0, 2000, 2000, 0, 0, 900, 900]);
+	});
+
+	it('still exports an opaque crop as JPEG at full size', async () => {
+		stubCanvas();
+		const result = await cropAndCompressImage(new Blob(['x']), DEFAULT_CROP);
+		expect(result.mimeType).toBe('image/jpeg');
+		expect(result.width).toBe(MAX_EDGE);
 	});
 });

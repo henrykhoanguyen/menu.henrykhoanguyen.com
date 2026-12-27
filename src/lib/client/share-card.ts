@@ -191,14 +191,22 @@ function drawPlate(
 	}
 
 	if (photo && photo.width > 0 && photo.height > 0) {
-		// Cover-fit the photo into the well's square, clipped to the well.
+		// Cover-fit the photo into the well's square, clipped to the well. A
+		// transparent food cutout gets a soft contact shadow on the glaze; an
+		// opaque photo fills the well, so its shadow lands outside the clip.
 		ctx.save();
 		ctx.clip(well);
 		const box = wellR * 2;
 		const scale = Math.max(box / photo.width, box / photo.height);
 		const w = photo.width * scale;
 		const h = photo.height * scale;
+		ctx.save();
+		ctx.shadowColor = 'rgba(30, 22, 16, 0.42)';
+		ctx.shadowBlur = 1.8 * unit;
+		ctx.shadowOffsetX = 0.5 * unit;
+		ctx.shadowOffsetY = 0.9 * unit;
 		ctx.drawImage(photo, 50 - w / 2, 50 - h / 2, w, h);
+		ctx.restore();
 
 		// The rim's shadow falls into the well, away from the top-left key
 		// light, plus ambient occlusion all round where food meets glaze. The

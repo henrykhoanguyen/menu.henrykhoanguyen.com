@@ -3,7 +3,13 @@
 
 import { api, type ApiResult } from '$lib/api';
 import type { Dish, DishDetail, DishLink, LabelCount, Photo, TagCount } from '$lib/server/dishes';
-import { compressImage, cropAndCompressImage, type PhotoCrop } from './image';
+import {
+	MAX_UPLOAD_BYTES,
+	compressImage,
+	cropAndCompressImage,
+	type EncodeOptions,
+	type PhotoCrop
+} from './image';
 
 export type { Dish, DishDetail, DishLink, LabelCount, Photo, TagCount };
 
@@ -47,7 +53,6 @@ export const listLabels = () => api<Labels>('/api/labels');
 // --- Photos -------------------------------------------------------------------
 
 const UPLOADABLE = ['image/webp', 'image/jpeg', 'image/png'];
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 export type PreparedPhoto = { blob: Blob; width: number | null; height: number | null };
 
@@ -56,9 +61,12 @@ export type PreparedPhoto = { blob: Blob; width: number | null; height: number |
  * re-encode it, a file that is already small and in a served format goes up
  * as it is; anything else is refused with a message.
  */
-export async function preparePhoto(file: Blob): Promise<PreparedPhoto> {
+export async function preparePhoto(
+	file: Blob,
+	options: Pick<EncodeOptions, 'preserveAlpha'> = {}
+): Promise<PreparedPhoto> {
 	try {
-		const { blob, width, height } = await compressImage(file);
+		const { blob, width, height } = await compressImage(file, options);
 		return { blob, width, height };
 	} catch (err) {
 		if (UPLOADABLE.includes(file.type) && file.size <= MAX_UPLOAD_BYTES) {
@@ -71,14 +79,19 @@ export async function preparePhoto(file: Blob): Promise<PreparedPhoto> {
 /**
  * Crops a cover photo to the square framed on its plate, then shrinks it like
  * preparePhoto. If this browser can't crop, it falls back to preparePhoto and
- * the plate centres the photo itself.
+ * the plate centres the photo itself. A food cutout passes `preserveAlpha` so
+ * the plate's glaze shows through around the food.
  */
-export async function prepareCroppedPhoto(file: Blob, crop: PhotoCrop): Promise<PreparedPhoto> {
+export async function prepareCroppedPhoto(
+	file: Blob,
+	crop: PhotoCrop,
+	options: Pick<EncodeOptions, 'preserveAlpha'> = {}
+): Promise<PreparedPhoto> {
 	try {
-		const { blob, width, height } = await cropAndCompressImage(file, crop);
+		const { blob, width, height } = await cropAndCompressImage(file, crop, options);
 		return { blob, width, height };
 	} catch {
-		return preparePhoto(file);
+		return preparePhoto(file, options);
 	}
 }
 

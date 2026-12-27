@@ -2,6 +2,8 @@
 	// A handmade plate from the catalog in $lib/plates, shown as its studio
 	// photograph (static/plates, made by scripts/generate-plates.mjs). Pass a
 	// photo to serve the dish in the well; without one the empty glaze shows.
+	// A transparent food cutout sits on the glaze with a soft contact shadow;
+	// a full-bleed photo covers the well, so its shadow falls outside the clip.
 	import {
 		WELL_RATIO,
 		getPlate,
@@ -54,6 +56,15 @@
 		<filter id="{uid}-soft" x="-10%" y="-10%" width="120%" height="120%">
 			<feGaussianBlur stdDeviation="1.4" />
 		</filter>
+		<filter id="{uid}-contact" x="-20%" y="-20%" width="140%" height="140%">
+			<feDropShadow
+				dx="0.5"
+				dy="0.9"
+				stdDeviation="0.9"
+				flood-color="#1E1610"
+				flood-opacity="0.42"
+			/>
+		</filter>
 	</defs>
 
 	<!-- Plain glaze underneath, in case the photograph can't load. -->
@@ -75,6 +86,7 @@
 				width={wellR * 2}
 				height={wellR * 2}
 				preserveAspectRatio="xMidYMid slice"
+				filter="url(#{uid}-contact)"
 			/>
 			<!-- The rim's shadow falls into the well, away from the top-left key light. -->
 			<path
