@@ -3,6 +3,7 @@
 	// (so the plate previews them), then uploaded after the dish itself saves.
 	// A cover photo is framed on its plate first; the original file is kept so
 	// re-framing always crops from the full photo, never from an earlier crop.
+	// A food cutout made while framing is kept too, and uploads with its alpha.
 	// Mount it fresh for each use: the form reads `dish` once.
 	import { onDestroy, untrack } from 'svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
@@ -86,10 +87,12 @@
 	let savedSteps = $state<Photo[]>(initial?.photos.filter((p) => p.kind === 'dish_step') ?? []);
 	let removedIds = $state<string[]>([]);
 	let pendingSteps = $state<Pending[]>([]);
-	// The full photo behind the cover and how it was last framed.
-	let coverSource = $state<{ file: Blob; crop?: PhotoCrop } | null>(null);
+	type CoverSource = { file: Blob; crop?: PhotoCrop; cutout?: Blob | null };
+	// The full photo behind the cover, its food cutout if one was used, and how
+	// it was last framed.
+	let coverSource = $state<CoverSource | null>(null);
 	// The photo being framed right now; `cover` changes only when it's applied.
-	let cropping = $state<{ file: Blob; crop?: PhotoCrop } | null>(null);
+	let cropping = $state<CoverSource | null>(null);
 	let fetchingCover = $state(false);
 
 	let preparing = $state(0);
@@ -208,14 +211,14 @@
 		}
 	}
 
-	async function applyCrop(crop: PhotoCrop) {
+	async function applyCrop(crop: PhotoCrop, cutout: Blob | null) {
 		const file = cropping!.file;
 		preparing++;
 		try {
-			const photo = await prepareCroppedPhoto(file, crop);
+			const photo = await prepareCroppedPhoto(cutout ?? file, crop, { preserveAlpha: !!cutout });
 			if (cover?.kind === 'pending') release(cover.item.previewUrl);
 			cover = { kind: 'pending', item: { id: uid(), photo, previewUrl: preview(photo.blob) } };
-			coverSource = { file, crop };
+			coverSource = { file, crop, cutout };
 		} catch (err) {
 			photoError = (err as Error).message;
 		} finally {
@@ -832,6 +835,7 @@
 	<PhotoCropSheet
 		file={cropping.file}
 		crop={cropping.crop}
+		cutout={cropping.cutout}
 		{plateStyle}
 		{plateShape}
 		onapply={applyCrop}

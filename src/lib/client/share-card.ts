@@ -9,11 +9,11 @@
 
 import { dishInitial, cookStamp, dishCountLabel } from '$lib/menu';
 import {
-	WELL_RATIO,
 	getPlate,
 	isValidPlateShape,
+	plateBody,
 	plateImageUrl,
-	plateOutline,
+	wellGeometry,
 	type PlateShape
 } from '$lib/plates';
 import {
@@ -150,7 +150,8 @@ function loadPlateImage(dish: { plateStyle: string; plateShape: string }): Promi
 /**
  * The same plate CeramicPlate.svelte shows, on canvas: the plate photograph
  * scaled into a `size` box centred on (cx, cy), with the dish photo clipped
- * to the well and the rim's shadow laid over its edge.
+ * to the well (in perspective in a bowl or cup) and the rim's shadow laid
+ * over its edge.
  */
 function drawPlate(
 	ctx: Ctx,
@@ -163,9 +164,9 @@ function drawPlate(
 ) {
 	const plate = getPlate(dish.plateStyle);
 	const shape: PlateShape = isValidPlateShape(dish.plateShape) ? dish.plateShape : plate.shape;
-	const R = 46;
-	const wellR = R * WELL_RATIO[shape];
-	const well = new Path2D(plateOutline(shape, wellR));
+	const geometry = wellGeometry(shape);
+	const well = new Path2D(geometry.path);
+	const mouth = new Path2D(geometry.mouth);
 	const unit = size / 100;
 
 	ctx.save();
@@ -176,7 +177,7 @@ function drawPlate(
 		ctx.drawImage(plateImage, 0, 0, 100, 100);
 	} else {
 		// Fallback: a plain glazed plate with a soft shadow.
-		const body = new Path2D(plateOutline(shape, R));
+		const body = new Path2D(plateBody(shape));
 		ctx.save();
 		ctx.translate(0, 2.2);
 		ctx.globalAlpha = 0.12;
@@ -191,14 +192,28 @@ function drawPlate(
 	}
 
 	if (photo && photo.width > 0 && photo.height > 0) {
-		// Cover-fit the photo into the well's square, clipped to the well.
+		// Cover-fit the photo into the well's square, laid into perspective in
+		// a bowl or cup, clipped to the well. A transparent food cutout gets a
+		// soft contact shadow on the glaze; an opaque photo fills the well, so
+		// its shadow lands outside the clip.
 		ctx.save();
 		ctx.clip(well);
-		const box = wellR * 2;
-		const scale = Math.max(box / photo.width, box / photo.height);
+		const box = geometry.photo;
+		const scale = Math.max(box.width / photo.width, box.height / photo.height);
 		const w = photo.width * scale;
 		const h = photo.height * scale;
-		ctx.drawImage(photo, 50 - w / 2, 50 - h / 2, w, h);
+		const midX = box.x + box.width / 2;
+		const midY = box.y + box.height / 2;
+		ctx.save();
+		ctx.translate(0, midY);
+		ctx.scale(1, geometry.tilt);
+		ctx.translate(0, -midY);
+		ctx.shadowColor = 'rgba(30, 22, 16, 0.42)';
+		ctx.shadowBlur = 1.8 * unit;
+		ctx.shadowOffsetX = 0.5 * unit;
+		ctx.shadowOffsetY = 0.9 * unit;
+		ctx.drawImage(photo, midX - w / 2, midY - h / 2, w, h);
+		ctx.restore();
 
 		// The rim's shadow falls into the well, away from the top-left key
 		// light, plus ambient occlusion all round where food meets glaze. The
@@ -207,10 +222,10 @@ function drawPlate(
 		const blur = 1.4 * unit;
 		const outside = new Path2D();
 		outside.rect(-10, -10, 120, 120);
-		outside.addPath(well);
+		outside.addPath(mouth);
 		ctx.fillStyle = '#000';
 		ctx.strokeStyle = '#000';
-		ctx.shadowColor = `rgba(30, 22, 16, ${shape === 'bowl' ? 0.55 : 0.4})`;
+		ctx.shadowColor = `rgba(30, 22, 16, ${geometry.angled ? 0.5 : 0.4})`;
 		ctx.shadowBlur = blur * 2;
 		ctx.shadowOffsetX = 0.9 * unit + 1000;
 		ctx.shadowOffsetY = 1.2 * unit;

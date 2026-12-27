@@ -1,9 +1,13 @@
 <script lang="ts">
 	// Frame a cover photo on its plate: drag to move it, pinch, scroll or use the
 	// slider to zoom. The well shows exactly the square cropAndCompressImage will
-	// export, so what sits in the plate here is what the menu shows.
-	import { untrack } from 'svelte';
+	// export (laid in perspective in a bowl or cup), so what sits in the plate
+	// here is what the menu shows.
+	// "Cut out food" lifts the food off its background, on the device, and sets
+	// it straight on the plate's glaze; "Full photo" goes back to the original.
+	import { onDestroy, untrack } from 'svelte';
 	import CeramicPlate from '$lib/components/CeramicPlate.svelte';
+	import { cutOutFood, cutoutErrorMessage, type CutoutProgress } from '$lib/client/cutout';
 	import {
 		DEFAULT_CROP,
 		MAX_ZOOM,
@@ -14,7 +18,7 @@
 		zoomCrop,
 		type PhotoCrop
 	} from '$lib/client/image';
-	import { WELL_RATIO, getPlate, isValidPlateShape, plateOutline } from '$lib/plates';
+	import { getPlate, isValidPlateShape, wellGeometry, wellPhotoPoint } from '$lib/plates';
 	import Sheet from './Sheet.svelte';
 
 	let {
@@ -22,6 +26,7 @@
 		plateStyle,
 		plateShape = null,
 		crop: initialCrop = DEFAULT_CROP,
+		cutout: initialCutout = null,
 		onapply,
 		oncancel
 	}: {
@@ -29,63 +34,155 @@
 		file: Blob;
 		plateStyle: string;
 		plateShape?: string | null;
+		/** How the photo was last framed: the cutout's crop when `cutout` is set. */
 		crop?: PhotoCrop;
-		onapply: (crop: PhotoCrop) => void | Promise<void>;
+		/** A food cutout made from `file` earlier; the sheet opens on it. */
+		cutout?: Blob | null;
+		/** `cutout` is the transparent food to crop instead of `file`, or null. */
+		onapply: (crop: PhotoCrop, cutout: Blob | null) => void | Promise<void>;
 		oncancel: () => void;
 	} = $props();
 
 	const uid = $props.id();
-	// The plate radius CeramicPlate draws in its 100x100 viewBox.
-	const R = 46;
 	const STEP = 0.25;
 
 	const plate = $derived(getPlate(plateStyle));
 	const shape = $derived(isValidPlateShape(plateShape) ? plateShape : plate.shape);
-	const wellR = $derived(R * WELL_RATIO[shape]);
-	const well = $derived(plateOutline(shape, wellR));
+	// The same well CeramicPlate serves the photo in.
+	const well = $derived(wellGeometry(shape));
 
-	let photoUrl = $state<string | null>(null);
-	let size = $state<{ width: number; height: number } | null>(null);
+	type Shown = { url: string; width: number; height: number };
+
+	let full = $state<Shown | null>(null);
+	// The cutout and the crop it was framed with, which Reset returns to.
+	let cutout = $state<(Shown & { blob: Blob; framed: PhotoCrop }) | null>(null);
+	let mode = $state<'full' | 'cutout'>('full');
 	let loadError = $state<string | null>(null);
-	let crop = $state<PhotoCrop>(untrack(() => ({ ...initialCrop })));
+	// The crop on screen; the other mode's crop waits in `parked`.
+	let crop = $state<PhotoCrop>(
+		untrack(() => (initialCutout ? { ...DEFAULT_CROP } : { ...initialCrop }))
+	);
+	let parked: PhotoCrop = { ...DEFAULT_CROP };
+	let cutting = $state<CutoutProgress | null>(null);
+	let cutoutError = $state<string | null>(null);
 	let applying = $state(false);
 	let dragging = $state(false);
 	let stage = $state<HTMLDivElement>();
+	let destroyed = false;
 
-	$effect(() => {
-		const url = URL.createObjectURL(file);
-		photoUrl = url;
-		let live = true;
+	const shown = $derived(mode === 'cutout' ? cutout : full);
+	const photoUrl = $derived(shown?.url ?? null);
+	const size = $derived(shown ? { width: shown.width, height: shown.height } : null);
+	const busy = $derived(applying || cutting !== null);
+
+	/** An object URL for `blob`, once the browser has decoded it. */
+	async function open(blob: Blob): Promise<Shown> {
+		const url = URL.createObjectURL(blob);
 		const img = new Image();
 		img.src = url;
-		img
-			.decode()
-			.then(() => {
-				if (!live) return;
-				size = { width: img.naturalWidth, height: img.naturalHeight };
-				crop = clampPan(
-					img.naturalWidth,
-					img.naturalHeight,
-					untrack(() => crop)
-				);
+		try {
+			await img.decode();
+		} catch (err) {
+			URL.revokeObjectURL(url);
+			throw err;
+		}
+		return { url, width: img.naturalWidth, height: img.naturalHeight };
+	}
+
+	$effect(() => {
+		let live = true;
+		let url: string | null = null;
+		open(file)
+			.then((loaded) => {
+				url = loaded.url;
+				if (!live) return URL.revokeObjectURL(loaded.url);
+				full = loaded;
+				if (untrack(() => mode) === 'full') {
+					crop = clampPan(
+						loaded.width,
+						loaded.height,
+						untrack(() => crop)
+					);
+				}
 			})
 			.catch(() => {
 				if (live) loadError = 'That file is not an image this browser can read.';
 			});
 		return () => {
 			live = false;
-			URL.revokeObjectURL(url);
+			if (url) URL.revokeObjectURL(url);
 		};
 	});
 
-	// The photo laid out in viewBox units so the crop square fills the well's box.
+	onDestroy(() => {
+		destroyed = true;
+		if (cutout) URL.revokeObjectURL(cutout.url);
+	});
+
+	/** Puts `next` on the plate, parking the crop it replaces. */
+	function show(next: 'full' | 'cutout', nextCrop = parked) {
+		if (mode === next) return;
+		parked = crop;
+		mode = next;
+		const target = next === 'cutout' ? cutout : full;
+		crop = target ? clampPan(target.width, target.height, nextCrop) : { ...nextCrop };
+	}
+
+	async function keepCutout(blob: Blob, framed: PhotoCrop) {
+		const loaded = await open(blob);
+		if (destroyed) return URL.revokeObjectURL(loaded.url);
+		cutout = { ...loaded, blob, framed };
+		show('cutout', framed);
+	}
+
+	async function cutOut() {
+		if (cutout) return show('cutout');
+		if (cutting) return;
+		cutoutError = null;
+		cutting = { stage: 'loading' };
+		try {
+			const result = await cutOutFood(file, {
+				onProgress: (progress) => {
+					if (!destroyed) cutting = progress;
+				}
+			});
+			await keepCutout(result.blob, result.crop);
+		} catch (err) {
+			if (!destroyed) cutoutError = cutoutErrorMessage(err);
+		} finally {
+			cutting = null;
+		}
+	}
+
+	// Reopening a cover that was cut out before starts on that cutout.
+	$effect(() => {
+		const blob = untrack(() => initialCutout);
+		if (!blob) return;
+		const framed = untrack(() => ({ ...initialCrop }));
+		cutting = { stage: 'cutting' };
+		keepCutout(blob, framed)
+			.catch((err) => (cutoutError = cutoutErrorMessage(err)))
+			.finally(() => (cutting = null));
+	});
+
+	const cuttingLabel = $derived.by(() => {
+		if (!cutting) return null;
+		if (cutting.stage === 'cutting') return 'Cutting out food…';
+		return cutting.progress === undefined
+			? 'Loading model…'
+			: `Loading model… ${Math.round(cutting.progress * 100)}%`;
+	});
+
+	// The photo laid out in viewBox units so the crop square fills the well's
+	// photo square (before the well's perspective transform).
 	const layout = $derived.by(() => {
 		if (!size) return null;
 		const rect = computeCropRect(size.width, size.height, crop);
-		const scale = (wellR * 2) / rect.sw;
+		const { photo } = well;
+		const scale = photo.width / rect.sw;
 		return {
-			x: 50 - wellR - rect.sx * scale,
-			y: 50 - wellR - rect.sy * scale,
+			x: photo.x - rect.sx * scale,
+			y: photo.y - rect.sy * scale,
 			width: size.width * scale,
 			height: size.height * scale
 		};
@@ -99,16 +196,19 @@
 		if (size) crop = panCrop(size.width, size.height, crop, dx, dy);
 	}
 
-	/** The frame (the well's square) in screen pixels, and a point's place in it. */
+	/**
+	 * The frame (the well's photo square) in screen pixels across and down
+	 * (foreshortened in a bowl or cup), and a point's place in it.
+	 */
 	function frame() {
 		const box = stage!.getBoundingClientRect();
 		const scale = box.width / 100;
+		const px = well.photo.width * scale;
 		return {
-			px: wellR * 2 * scale,
-			at: (x: number, y: number) => [
-				((x - box.left) / scale - (50 - wellR)) / (wellR * 2),
-				((y - box.top) / scale - (50 - wellR)) / (wellR * 2)
-			]
+			px,
+			py: px * well.tilt,
+			at: (x: number, y: number) =>
+				wellPhotoPoint(well, (x - box.left) / scale, (y - box.top) / scale)
 		};
 	}
 
@@ -117,7 +217,7 @@
 	const pointers = new Map<number, { x: number; y: number }>();
 
 	function onpointerdown(event: PointerEvent) {
-		if (!size || applying) return;
+		if (!size || busy) return;
 		if (event.pointerType === 'mouse' && event.button !== 0) return;
 		stage!.setPointerCapture(event.pointerId);
 		pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -128,9 +228,9 @@
 		const prev = pointers.get(event.pointerId);
 		if (!prev || !size) return;
 		const next = { x: event.clientX, y: event.clientY };
-		const { px, at } = frame();
+		const { px, py, at } = frame();
 		if (pointers.size === 1) {
-			pan((next.x - prev.x) / px, (next.y - prev.y) / px);
+			pan((next.x - prev.x) / px, (next.y - prev.y) / py);
 		} else {
 			// Pinch: scale by the change in finger spread around their midpoint,
 			// and follow the midpoint as it moves.
@@ -139,7 +239,7 @@
 			const after = Math.hypot(next.x - other.x, next.y - other.y);
 			const [ax, ay] = at((prev.x + other.x) / 2, (prev.y + other.y) / 2);
 			if (before > 0) setZoom((crop.zoom * after) / before, ax, ay);
-			pan((next.x - prev.x) / 2 / px, (next.y - prev.y) / 2 / px);
+			pan((next.x - prev.x) / 2 / px, (next.y - prev.y) / 2 / py);
 		}
 		pointers.set(event.pointerId, next);
 	}
@@ -154,7 +254,7 @@
 		const el = stage;
 		if (!el) return;
 		const onwheel = (event: WheelEvent) => {
-			if (!size || applying) return;
+			if (!size || busy) return;
 			event.preventDefault();
 			const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1);
 			const [ax, ay] = frame().at(event.clientX, event.clientY);
@@ -179,15 +279,20 @@
 	}
 
 	async function apply() {
-		if (!size || applying) return;
+		if (!size || busy) return;
 		applying = true;
 		try {
-			await onapply(clampPan(size.width, size.height, crop));
+			await onapply(
+				clampPan(size.width, size.height, crop),
+				mode === 'cutout' && cutout ? cutout.blob : null
+			);
 		} finally {
 			applying = false;
 		}
 	}
 
+	const modeButton =
+		'inline-flex min-h-touch flex-1 items-center justify-center gap-2 rounded-full px-3 text-sm font-medium text-muted transition-colors duration-150 hover:text-ink disabled:opacity-50 aria-pressed:bg-surface aria-pressed:font-semibold aria-pressed:text-ink aria-pressed:shadow-plate';
 	const stepButton =
 		'grid size-11 shrink-0 place-items-center rounded-full border border-line text-ink transition-colors duration-150 hover:border-muted disabled:opacity-40';
 </script>
@@ -224,11 +329,14 @@
 				size && (dragging ? 'cursor-grabbing' : 'cursor-grab')
 			]}
 			data-photo-crop
+			data-mode={mode}
 		>
 			{#if layout && photoUrl}
 				<!-- The whole photo, faint, so the parts outside the well stay in view. -->
 				<svg viewBox="0 0 100 100" class="absolute inset-0 size-full" aria-hidden="true">
-					<image href={photoUrl} {...layout} preserveAspectRatio="none" opacity="0.35" />
+					<g transform={well.transform || undefined}>
+						<image href={photoUrl} {...layout} preserveAspectRatio="none" opacity="0.35" />
+					</g>
 				</svg>
 			{/if}
 			<CeramicPlate {plateStyle} {plateShape} class="absolute inset-0" />
@@ -239,16 +347,31 @@
 					aria-hidden="true"
 				>
 					<defs>
-						<clipPath id="{uid}-well"><path d={well} /></clipPath>
+						<clipPath id="{uid}-well"><path d={well.path} /></clipPath>
+						<!-- The contact shadow CeramicPlate gives a cutout on the glaze. -->
+						<filter id="{uid}-contact" x="-20%" y="-20%" width="140%" height="140%">
+							<feDropShadow
+								dx="0.5"
+								dy="0.9"
+								stdDeviation="0.9"
+								flood-color="#1E1610"
+								flood-opacity="0.42"
+							/>
+						</filter>
 					</defs>
-					<image
-						href={photoUrl}
-						{...layout}
-						preserveAspectRatio="none"
-						clip-path="url(#{uid}-well)"
-						data-crop-photo
-					/>
-					<path d={well} fill="none" stroke={plate.accent} stroke-width="0.8" />
+					<g clip-path="url(#{uid}-well)">
+						<g transform={well.transform || undefined}>
+							<image
+								href={photoUrl}
+								{...layout}
+								preserveAspectRatio="none"
+								filter={mode === 'cutout' ? `url(#${uid}-contact)` : undefined}
+								data-crop-photo
+								data-cutout={mode === 'cutout' ? '' : undefined}
+							/>
+						</g>
+					</g>
+					<path d={well.path} fill="none" stroke={plate.accent} stroke-width="0.8" />
 				</svg>
 			{:else}
 				<p
@@ -260,13 +383,51 @@
 			{/if}
 		</div>
 
+		<div class="grid gap-2">
+			<div
+				class="flex gap-1 rounded-full border border-line bg-bg p-1"
+				role="group"
+				aria-label="What sits on the plate"
+			>
+				<button
+					type="button"
+					class={modeButton}
+					aria-pressed={mode === 'full'}
+					onclick={() => show('full')}
+					disabled={!full || busy}
+				>
+					Full photo
+				</button>
+				<button
+					type="button"
+					class={[modeButton, cutting && 'disabled:cursor-progress']}
+					aria-pressed={mode === 'cutout'}
+					aria-busy={cutting !== null}
+					onclick={cutOut}
+					disabled={!full || busy}
+				>
+					{cuttingLabel ?? 'Cut out food'}
+				</button>
+			</div>
+			<p class="min-h-4 text-xs text-muted" aria-live="polite" data-cutout-status>
+				{#if cutoutError}
+					<span class="text-accent" aria-hidden="true">●</span>
+					{cutoutError}
+				{:else if mode === 'cutout'}
+					The food sits right on the glaze. Drag or zoom to settle it.
+				{:else if !cutout}
+					Cutting out runs on this phone or computer. The first time downloads a model.
+				{/if}
+			</p>
+		</div>
+
 		<div class="grid gap-3">
 			<div class="flex items-center gap-2">
 				<button
 					type="button"
 					class={stepButton}
 					onclick={() => setZoom(crop.zoom - STEP)}
-					disabled={!size || crop.zoom <= MIN_ZOOM}
+					disabled={!size || busy || crop.zoom <= MIN_ZOOM}
 					aria-label="Zoom out"
 				>
 					<svg
@@ -290,7 +451,7 @@
 					step="0.01"
 					value={crop.zoom}
 					oninput={(event) => setZoom(event.currentTarget.valueAsNumber)}
-					disabled={!size}
+					disabled={!size || busy}
 					aria-valuetext="{crop.zoom.toFixed(1)} times"
 					class="min-h-touch flex-1 accent-accent"
 				/>
@@ -298,7 +459,7 @@
 					type="button"
 					class={stepButton}
 					onclick={() => setZoom(crop.zoom + STEP)}
-					disabled={!size || crop.zoom >= MAX_ZOOM}
+					disabled={!size || busy || crop.zoom >= MAX_ZOOM}
 					aria-label="Zoom in"
 				>
 					<svg
@@ -320,8 +481,9 @@
 				</span>
 				<button
 					type="button"
-					onclick={() => (crop = { ...DEFAULT_CROP })}
-					disabled={!size}
+					onclick={() =>
+						(crop = { ...(mode === 'cutout' && cutout ? cutout.framed : DEFAULT_CROP) })}
+					disabled={!size || busy}
 					class="inline-flex min-h-touch items-center rounded-full border border-line px-4 text-sm font-medium text-ink transition-colors duration-150 hover:border-muted disabled:opacity-50"
 				>
 					Reset
@@ -342,7 +504,7 @@
 			<button
 				type="button"
 				onclick={apply}
-				disabled={!size || applying}
+				disabled={!size || busy}
 				class="inline-flex min-h-touch items-center rounded-full bg-accent px-6 text-sm font-semibold text-accent-ink transition-transform duration-150 ease-settle active:scale-[0.97] disabled:cursor-progress disabled:opacity-70"
 			>
 				{applying ? 'Framing…' : 'Use photo'}

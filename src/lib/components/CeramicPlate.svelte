@@ -2,12 +2,16 @@
 	// A handmade plate from the catalog in $lib/plates, shown as its studio
 	// photograph (static/plates, made by scripts/generate-plates.mjs). Pass a
 	// photo to serve the dish in the well; without one the empty glaze shows.
+	// A transparent food cutout sits on the glaze with a soft contact shadow;
+	// a full-bleed photo covers the well, so its shadow falls outside the clip.
+	// Bowls and cups are seen from three-quarters: the photo lies in
+	// perspective on the food's surface inside the mouth (see wellGeometry).
 	import {
-		WELL_RATIO,
 		getPlate,
 		isValidPlateShape,
+		plateBody,
 		plateImageUrl,
-		plateOutline,
+		wellGeometry,
 		type PlateShape
 	} from '$lib/plates';
 
@@ -30,12 +34,10 @@
 	} = $props();
 
 	const uid = $props.id();
-	const R = 46;
 
 	const plate = $derived(getPlate(plateStyle));
 	const shape = $derived<PlateShape>(isValidPlateShape(plateShape) ? plateShape : plate.shape);
-	const wellR = $derived(R * WELL_RATIO[shape]);
-	const well = $derived(plateOutline(shape, wellR));
+	const well = $derived(wellGeometry(shape));
 </script>
 
 <svg
@@ -50,14 +52,23 @@
 	data-shape={shape}
 >
 	<defs>
-		<clipPath id="{uid}-well"><path d={well} /></clipPath>
+		<clipPath id="{uid}-well"><path d={well.path} /></clipPath>
 		<filter id="{uid}-soft" x="-10%" y="-10%" width="120%" height="120%">
 			<feGaussianBlur stdDeviation="1.4" />
+		</filter>
+		<filter id="{uid}-contact" x="-20%" y="-20%" width="140%" height="140%">
+			<feDropShadow
+				dx="0.5"
+				dy="0.9"
+				stdDeviation="0.9"
+				flood-color="#1E1610"
+				flood-opacity="0.42"
+			/>
 		</filter>
 	</defs>
 
 	<!-- Plain glaze underneath, in case the photograph can't load. -->
-	<path d={plateOutline(shape, R - 1)} fill={plate.glaze} />
+	<path d={plateBody(shape)} fill={plate.glaze} />
 	<image
 		href={plateImageUrl(plate.id, shape)}
 		width="100"
@@ -67,27 +78,27 @@
 
 	{#if photoUrl}
 		<g clip-path="url(#{uid}-well)">
-			<image
-				data-dish-photo
-				href={photoUrl}
-				x={50 - wellR}
-				y={50 - wellR}
-				width={wellR * 2}
-				height={wellR * 2}
-				preserveAspectRatio="xMidYMid slice"
-			/>
+			<g transform={well.transform || undefined}>
+				<image
+					data-dish-photo
+					href={photoUrl}
+					{...well.photo}
+					preserveAspectRatio="xMidYMid slice"
+					filter="url(#{uid}-contact)"
+				/>
+			</g>
 			<!-- The rim's shadow falls into the well, away from the top-left key light. -->
 			<path
-				d="M-10 -10H110V110H-10Z{well}"
+				d="M-10 -10H110V110H-10Z{well.mouth}"
 				fill-rule="evenodd"
 				fill="#1E1610"
-				opacity={shape === 'bowl' ? 0.55 : 0.4}
+				opacity={well.angled ? 0.5 : 0.4}
 				transform="translate(0.9 1.2)"
 				filter="url(#{uid}-soft)"
 			/>
 			<!-- Ambient occlusion where the food meets the glaze. -->
 			<path
-				d={well}
+				d={well.path}
 				fill="none"
 				stroke="#1E1610"
 				stroke-width="2"

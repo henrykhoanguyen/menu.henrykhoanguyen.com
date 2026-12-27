@@ -16,6 +16,46 @@ const decodedSize = (page: Page, url: string) =>
 		return { width: bitmap.width, height: bitmap.height };
 	}, url);
 
+test('serves a dish in a cup, picking among all seven shapes', async ({ page }) => {
+	const name = `Matcha latte ${token()}`;
+	await gotoReady(page, '/');
+	await page.getByRole('button', { name: /^Add (dish|your first dish)$/ }).click();
+	const form = page.getByRole('dialog', { name: 'Add a dish' });
+	await form.getByLabel('Name', { exact: true }).fill(name);
+
+	// A cup plate comes in its own shape.
+	await form.getByRole('radio', { name: 'Matcha Stoneware' }).click();
+	const shapes = form.getByRole('radiogroup', { name: /^Shape/ }).getByRole('radio');
+	await expect(shapes).toHaveCount(7);
+	const cup = form.getByRole('radio', { name: 'Cup', exact: true });
+	await expect(cup).toHaveAttribute('aria-checked', 'true');
+	await expect(cup.locator('svg[data-shape="cup"]')).toBeAttached();
+
+	// Every shape fits inside the sheet, and arrow keys move through them.
+	const sheetBox = (await form.boundingBox())!;
+	for (const radio of await shapes.all()) {
+		const box = (await radio.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(sheetBox.x);
+		expect(box.x + box.width).toBeLessThanOrEqual(sheetBox.x + sheetBox.width + 0.5);
+	}
+	await cup.focus();
+	await page.keyboard.press('ArrowLeft');
+	const bowl = form.getByRole('radio', { name: 'Bowl', exact: true });
+	await expect(bowl).toHaveAttribute('aria-checked', 'true');
+	await expect(bowl).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	await expect(cup).toHaveAttribute('aria-checked', 'true');
+	await expect(cup).toBeFocused();
+
+	await page.getByRole('button', { name: 'Save dish' }).click();
+	await expect(form).toBeHidden();
+	const sheet = page.getByRole('dialog', { name });
+	await expect(sheet).toBeVisible();
+	const plate = sheet.locator('svg[data-plate]');
+	await expect(plate).toHaveAttribute('data-plate', 'matcha-stoneware');
+	await expect(plate).toHaveAttribute('data-shape', 'cup');
+});
+
 test('adds a dish with label, plate, tags, steps and a link, then reads it back', async ({
 	page
 }) => {
@@ -219,6 +259,173 @@ test('frames a cover photo on the plate, then re-frames the saved one', async ({
 		sheet.getByRole('img', { name: `${dish.name} on its plate` }).locator('image[data-dish-photo]')
 	).toHaveAttribute('href', saved.coverUrl);
 	expect(await decodedSize(page, saved.coverUrl)).toEqual({ width: 120, height: 120 });
+});
+
+/**
+ * Plants a stand-in for the cutout model before the page loads: it keeps a
+ * disc of the photo (food) and clears the rest, so no model is downloaded.
+ * Any request to the model CDNs fails the test.
+ */
+async function stubCutout(page: Page, mode: 'disc' | 'offline' = 'disc') {
+	const cdn: string[] = [];
+	await page.route(/huggingface\.co|hf\.co|jsdelivr\.net/, (route) => {
+		cdn.push(route.request().url());
+		return route.abort();
+	});
+	await page.addInitScript((mode) => {
+		const w = window as unknown as { __MENU_CUTOUT_SEGMENTER__: unknown; cutoutCalls: number };
+		w.cutoutCalls = 0;
+		w.__MENU_CUTOUT_SEGMENTER__ = async (image: Blob) => {
+			w.cutoutCalls++;
+			if (mode === 'offline') throw new TypeError('Failed to fetch');
+			const bitmap = await createImageBitmap(image);
+			const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+			const ctx = canvas.getContext('2d')!;
+			ctx.drawImage(bitmap, 0, 0);
+			ctx.globalCompositeOperation = 'destination-in';
+			ctx.beginPath();
+			ctx.arc(bitmap.width * 0.4, bitmap.height * 0.55, bitmap.height * 0.25, 0, Math.PI * 2);
+			ctx.fill();
+			return canvas.convertToBlob({ type: 'image/png' });
+		};
+	}, mode);
+	return cdn;
+}
+
+/** Alpha at a corner and at the centre of a stored photo. */
+const cornerAndCentreAlpha = (page: Page, url: string) =>
+	page.evaluate(async (src) => {
+		const bitmap = await createImageBitmap(await (await fetch(src)).blob());
+		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+		const ctx = canvas.getContext('2d')!;
+		ctx.drawImage(bitmap, 0, 0);
+		const at = (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data[3];
+		return { corner: at(1, 1), centre: at(bitmap.width / 2, bitmap.height / 2) };
+	}, url);
+
+test('cuts the food out onto the plate, toggles back, and saves it transparent', async ({
+	page
+}) => {
+	const cdn = await stubCutout(page);
+	const dish = await addDish(page.request, {
+		name: `Bun cha ${token()}`,
+		plateStyle: 'sage-coupe'
+	});
+	await gotoReady(page, '/');
+	await search(page, dish.name);
+	await card(page, dish.name).click();
+	await page
+		.getByRole('dialog', { name: dish.name })
+		.getByRole('button', { name: 'Edit dish' })
+		.click();
+	const form = page.locator('form#dish-form');
+	await form.getByLabel('Cover photo').setInputFiles({
+		name: 'cover.png',
+		mimeType: 'image/png',
+		buffer: makePng(640, 480)
+	});
+
+	const crop = cropper(page);
+	const stage = crop.locator('[data-photo-crop]');
+	const zoom = crop.getByRole('slider', { name: 'Zoom' });
+	const fullPhoto = crop.getByRole('button', { name: 'Full photo' });
+	const cutOut = crop.getByRole('button', { name: 'Cut out food' });
+	await expect(crop.locator('image[data-crop-photo]')).toBeAttached();
+	await expect(fullPhoto).toHaveAttribute('aria-pressed', 'true');
+	await expect(zoom).toHaveValue('1');
+
+	// The cutout sits on the live plate, framed on the food.
+	await cutOut.click();
+	await expect(cutOut).toHaveAttribute('aria-pressed', 'true');
+	await expect(stage).toHaveAttribute('data-mode', 'cutout');
+	await expect(crop.locator('image[data-crop-photo][data-cutout]')).toBeAttached();
+	await expect(crop.locator('svg[data-plate]')).toHaveAttribute('data-plate', 'sage-coupe');
+	await expect(crop.getByText('The food sits right on the glaze.')).toBeVisible();
+	// A 240px disc in a 640px square, framed with padding: about 2.15x.
+	await expect.poll(async () => Number(await zoom.inputValue())).toBeGreaterThan(2);
+	const framed = await zoom.inputValue();
+
+	// Back to the full photo, as it was; then the cutout again, without re-running.
+	await fullPhoto.click();
+	await expect(fullPhoto).toHaveAttribute('aria-pressed', 'true');
+	await expect(stage).toHaveAttribute('data-mode', 'full');
+	await expect(zoom).toHaveValue('1');
+	await cutOut.click();
+	await expect(zoom).toHaveValue(framed);
+	expect(
+		await page.evaluate(() => (window as unknown as { cutoutCalls: number }).cutoutCalls)
+	).toBe(1);
+
+	// Still adjustable: zoom out a step and drag.
+	await crop.getByRole('button', { name: 'Zoom out' }).click();
+	await expect.poll(async () => Number(await zoom.inputValue())).toBeLessThan(Number(framed));
+
+	await crop.getByRole('button', { name: 'Use photo' }).click();
+	await expect(crop).toBeHidden();
+	await expect(form.getByText('Uploads when you save.')).toBeVisible();
+
+	// Re-framing before saving opens on the cutout.
+	await form.getByRole('button', { name: 'Adjust crop' }).click();
+	await expect(cutOut).toHaveAttribute('aria-pressed', 'true');
+	await expect(crop.locator('image[data-crop-photo][data-cutout]')).toBeAttached();
+	await crop.getByRole('button', { name: 'Use photo' }).click();
+	await expect(crop).toBeHidden();
+
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	await expect(form).toBeHidden();
+	const sheet = page.getByRole('dialog', { name: dish.name });
+	const plated = sheet.getByRole('img', { name: `${dish.name} on its plate` });
+	await expect(plated).toBeVisible();
+
+	const saved = await (await page.request.get(`/api/dishes/${dish.id}`)).json();
+	const photo = await page.request.get(saved.coverUrl);
+	// Chromium exports WebP with alpha; PNG is the fallback, never JPEG.
+	expect(photo.headers()['content-type']).toMatch(/^image\/(webp|png)$/);
+	const size = await decodedSize(page, saved.coverUrl);
+	expect(size.width).toBe(size.height);
+	expect(await cornerAndCentreAlpha(page, saved.coverUrl)).toEqual({ corner: 0, centre: 255 });
+
+	// On the plate, the food casts a soft contact shadow on the glaze.
+	const dishPhoto = plated.locator('image[data-dish-photo]');
+	await expect(dishPhoto).toHaveAttribute('href', saved.coverUrl);
+	await expect(dishPhoto).toHaveAttribute('filter', /^url\(#.+-contact\)$/);
+	expect(cdn).toEqual([]);
+});
+
+test('a cutout that fails leaves the full photo to use', async ({ page }) => {
+	await stubCutout(page, 'offline');
+	const dish = await addDish(page.request, { name: `Xoi ${token()}` });
+	await gotoReady(page, '/');
+	await search(page, dish.name);
+	await card(page, dish.name).click();
+	await page
+		.getByRole('dialog', { name: dish.name })
+		.getByRole('button', { name: 'Edit dish' })
+		.click();
+	const form = page.locator('form#dish-form');
+	await form.getByLabel('Cover photo').setInputFiles({
+		name: 'cover.png',
+		mimeType: 'image/png',
+		buffer: makePng(640, 480)
+	});
+
+	const crop = cropper(page);
+	await expect(crop.locator('image[data-crop-photo]')).toBeAttached();
+	await crop.getByRole('button', { name: 'Cut out food' }).click();
+	await expect(crop.getByText(/Couldn’t download the food finder/)).toBeVisible();
+	await expect(crop.getByRole('button', { name: 'Full photo' })).toHaveAttribute(
+		'aria-pressed',
+		'true'
+	);
+	await expect(crop.locator('[data-photo-crop]')).toHaveAttribute('data-mode', 'full');
+	await expect(crop.locator('image[data-crop-photo]')).toBeAttached();
+
+	await crop.getByRole('button', { name: 'Use photo' }).click();
+	await expect(crop).toBeHidden();
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	await expect(form).toBeHidden();
+	const saved = await (await page.request.get(`/api/dishes/${dish.id}`)).json();
+	expect(await decodedSize(page, saved.coverUrl)).toEqual({ width: 480, height: 480 });
 });
 
 test('searches, filters by label and by ingredient tag', async ({ page }) => {
