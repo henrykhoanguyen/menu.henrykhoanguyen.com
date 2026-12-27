@@ -7,15 +7,20 @@ import {
 	PLATE_FINISHES,
 	PLATE_PATTERNS,
 	PLATE_RELIEFS,
+	PLATE_RADIUS,
 	PLATE_SHAPES,
+	VESSEL_MOUTH,
 	WELL_RATIO,
 	getPlate,
 	isValidPlateShape,
 	isValidPlateStyle,
+	plateBody,
 	plateExtent,
 	plateImageUrl,
 	plateOutline,
-	plateSpeckles
+	plateSpeckles,
+	wellGeometry,
+	wellPhotoPoint
 } from './plates';
 
 const HEX = /^#[0-9A-F]{6}$/i;
@@ -23,7 +28,7 @@ const HEX = /^#[0-9A-F]{6}$/i;
 describe('plate catalog', () => {
 	it('has unique ids, filling whole rows of the 4-column picker', () => {
 		const ids = PLATES.map((p) => p.id);
-		expect(ids.length).toBeGreaterThanOrEqual(24);
+		expect(ids.length).toBe(32);
 		expect(ids.length % 4).toBe(0);
 		expect(new Set(ids).size).toBe(ids.length);
 		for (const id of ids) expect(id).toMatch(/^[a-z]+(-[a-z]+)*$/);
@@ -46,9 +51,39 @@ describe('plate catalog', () => {
 			'honey-bowl',
 			'ash-bowl',
 			'clay-platter',
-			'moss-crackle'
+			'moss-crackle',
+			// The statement plates that followed.
+			'delft-blue',
+			'wildflower',
+			'cherry-dot',
+			'indigo-tokusa',
+			'ribbon-scallop',
+			'kintsugi',
+			'azulejo',
+			'indigo-spatter',
+			'nerikomi',
+			'emerald-drip',
+			'blush-fluted',
+			'pearl-gilt'
 		])
 			expect(isValidPlateStyle(id), id).toBe(true);
+		expect(DEFAULT_PLATE_ID).toBe('linen-round');
+	});
+
+	it('offers bowls and cups alongside the flat shapes, with four cups', () => {
+		expect(PLATE_SHAPES).toEqual([
+			'round',
+			'coupe',
+			'oval',
+			'scalloped',
+			'soft-square',
+			'bowl',
+			'cup'
+		]);
+		const cups = PLATES.filter((p) => p.shape === 'cup');
+		expect(cups).toHaveLength(4);
+		expect(new Set(cups.map((p) => `${p.finish}/${p.pattern}`)).size).toBe(4);
+		expect(isValidPlateShape('cup')).toBe(true);
 	});
 
 	it('uses every pattern and relief, each pattern with a paint colour', () => {
@@ -121,6 +156,92 @@ describe('plate geometry', () => {
 	});
 });
 
+describe('well geometry', () => {
+	const points = (d: string) => {
+		const n = d.match(/-?[\d.]+/g)!.map(Number);
+		return Array.from({ length: n.length / 2 }, (_, i) => [n[2 * i], n[2 * i + 1]]);
+	};
+	const inViewBox = (box: { x: number; y: number; width: number; height: number }) => {
+		expect(box.x).toBeGreaterThanOrEqual(0);
+		expect(box.y).toBeGreaterThanOrEqual(0);
+		expect(box.x + box.width).toBeLessThanOrEqual(100);
+		expect(box.y + box.height).toBeLessThanOrEqual(100);
+		expect(box.width).toBeGreaterThan(20);
+		expect(box.height).toBeGreaterThan(20);
+	};
+
+	it('keeps the flat plates’ centred well exactly as it was', () => {
+		for (const shape of ['round', 'coupe', 'oval', 'scalloped', 'soft-square'] as const) {
+			const r = PLATE_RADIUS * WELL_RATIO[shape];
+			const well = wellGeometry(shape);
+			expect(well.angled).toBe(false);
+			expect(well.path).toBe(plateOutline(shape, r));
+			expect(well.mouth).toBe(well.path);
+			expect(well.photo).toEqual({ x: 50 - r, y: 50 - r, width: r * 2, height: r * 2 });
+			expect(well.tilt).toBe(1);
+			expect(well.transform).toBe('');
+			expect(plateBody(shape)).toBe(plateOutline(shape, PLATE_RADIUS - 1));
+		}
+	});
+
+	it('lays the food into the angled mouth of a bowl or cup', () => {
+		for (const shape of ['bowl', 'cup'] as const) {
+			const mouth = VESSEL_MOUTH[shape]!;
+			const well = wellGeometry(shape);
+			expect(well.angled).toBe(true);
+			expect(well.tilt).toBeCloseTo(mouth.ry / mouth.rx, 3);
+			expect(well.tilt).toBeGreaterThan(0.4);
+			expect(well.tilt).toBeLessThan(0.8);
+			// The food shows only inside the mouth's ellipse.
+			for (const [x, y] of points(well.path))
+				expect(((x - mouth.cx) / mouth.rx) ** 2 + ((y - mouth.cy) / mouth.ry) ** 2).toBeLessThan(
+					1.01
+				);
+			// The photo's square, foreshortened, covers the food's clip.
+			const { photo, box, tilt } = well;
+			const mid = photo.y + photo.height / 2;
+			expect(photo.width).toBeCloseTo(photo.height, 3);
+			expect(photo.x).toBeLessThanOrEqual(box.x + 0.01);
+			expect(photo.x + photo.width).toBeGreaterThanOrEqual(box.x + box.width - 0.01);
+			expect(mid - (photo.height / 2) * tilt).toBeLessThanOrEqual(box.y + 0.01);
+			expect(mid + (photo.height / 2) * tilt).toBeGreaterThanOrEqual(box.y + box.height - 0.01);
+			expect(well.transform).toMatch(/^matrix\(1 0 0 [\d.]+ 0 [\d.]+\)$/);
+		}
+	});
+
+	it('keeps every well inside the viewBox, its box hugging its path', () => {
+		for (const shape of PLATE_SHAPES) {
+			const well = wellGeometry(shape);
+			inViewBox(well.box);
+			inViewBox(well.photo);
+			const pts = points(well.path);
+			expect(Math.min(...pts.map((p) => p[0]))).toBeCloseTo(well.box.x, 1);
+			expect(Math.max(...pts.map((p) => p[1]))).toBeCloseTo(well.box.y + well.box.height, 1);
+			for (const [x, y] of [...pts, ...points(well.mouth), ...points(plateBody(shape))]) {
+				expect(x).toBeGreaterThanOrEqual(0);
+				expect(x).toBeLessThanOrEqual(100);
+				expect(y).toBeGreaterThanOrEqual(0);
+				expect(y).toBeLessThanOrEqual(100);
+			}
+		}
+	});
+
+	it('maps viewBox points back into the photo square through the tilt', () => {
+		for (const shape of PLATE_SHAPES) {
+			const well = wellGeometry(shape);
+			const { photo, tilt } = well;
+			const mid = photo.y + photo.height / 2;
+			const [u, v] = wellPhotoPoint(
+				well,
+				photo.x + photo.width * 0.25,
+				mid + 0.25 * photo.height * tilt
+			);
+			expect(u).toBeCloseTo(0.25, 6);
+			expect(v).toBeCloseTo(0.75, 6);
+		}
+	});
+});
+
 describe('plate photographs', () => {
 	const file = (url: string) => new URL(`../../static${url}`, import.meta.url);
 
@@ -132,6 +253,7 @@ describe('plate photographs', () => {
 	});
 
 	it('has a lean 512x512 WebP with transparency for every plate in every shape', () => {
+		expect(PLATES.length * PLATE_SHAPES.length).toBe(224);
 		let total = 0;
 		for (const plate of PLATES)
 			for (const shape of PLATE_SHAPES) {

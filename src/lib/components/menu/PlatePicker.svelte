@@ -23,10 +23,10 @@
 		oval: 'Oval',
 		scalloped: 'Scalloped',
 		'soft-square': 'Soft square',
-		bowl: 'Bowl'
+		bowl: 'Bowl',
+		cup: 'Cup'
 	};
 	const COLS = 4;
-	const SHAPE_COLS = 3;
 
 	const plate = $derived(getPlate(plateStyle));
 	const plateIndex = $derived(
@@ -64,8 +64,16 @@
 		void moveFocus(plateGroup, next);
 	}
 
+	/** How many options sit in the group's first row: the shape grid reflows. */
+	function columnsOf(group: HTMLElement | undefined): number {
+		const items = group ? [...group.querySelectorAll<HTMLElement>('[role="radio"]')] : [];
+		const top = items[0]?.offsetTop;
+		const row = items.findIndex((el) => el.offsetTop !== top);
+		return Math.max(1, row === -1 ? items.length : row);
+	}
+
 	function onShapeKey(event: KeyboardEvent) {
-		const next = gridKeyMove(event.key, shapeIndex, PLATE_SHAPES.length, SHAPE_COLS);
+		const next = gridKeyMove(event.key, shapeIndex, PLATE_SHAPES.length, columnsOf(shapeGroup));
 		if (next === null) return;
 		event.preventDefault();
 		plateShape = PLATE_SHAPES[next];
@@ -125,7 +133,7 @@
 			aria-labelledby="shape-picker-label"
 			tabindex="-1"
 			onkeydown={onShapeKey}
-			class="grid grid-cols-3 gap-2 sm:grid-cols-6"
+			class="grid grid-cols-4 gap-1.5 sm:grid-cols-7"
 		>
 			{#each PLATE_SHAPES as shape, i (shape)}
 				<button
@@ -135,13 +143,13 @@
 					tabindex={i === shapeIndex ? 0 : -1}
 					onclick={() => (plateShape = shape)}
 					class={[
-						'flex min-h-touch items-center gap-2 rounded-xl border-2 px-2 py-1.5 text-left text-xs transition-colors duration-150 ease-settle',
+						'flex min-h-touch min-w-0 flex-col items-center gap-0.5 rounded-xl border-2 px-1 pt-1 pb-1.5 text-center text-[0.6875rem] leading-tight transition-colors duration-150 ease-settle',
 						i === shapeIndex
 							? 'border-accent bg-bg font-semibold text-ink'
 							: 'border-line text-muted hover:border-muted'
 					]}
 				>
-					<span class="block size-8 shrink-0">
+					<span class="block size-9 shrink-0">
 						<CeramicPlate plateStyle={plate.id} plateShape={shape} {photoUrl} />
 					</span>
 					<span>{SHAPE_NAMES[shape]}</span>

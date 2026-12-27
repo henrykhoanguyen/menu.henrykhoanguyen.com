@@ -16,6 +16,46 @@ const decodedSize = (page: Page, url: string) =>
 		return { width: bitmap.width, height: bitmap.height };
 	}, url);
 
+test('serves a dish in a cup, picking among all seven shapes', async ({ page }) => {
+	const name = `Matcha latte ${token()}`;
+	await gotoReady(page, '/');
+	await page.getByRole('button', { name: /^Add (dish|your first dish)$/ }).click();
+	const form = page.getByRole('dialog', { name: 'Add a dish' });
+	await form.getByLabel('Name', { exact: true }).fill(name);
+
+	// A cup plate comes in its own shape.
+	await form.getByRole('radio', { name: 'Matcha Stoneware' }).click();
+	const shapes = form.getByRole('radiogroup', { name: /^Shape/ }).getByRole('radio');
+	await expect(shapes).toHaveCount(7);
+	const cup = form.getByRole('radio', { name: 'Cup', exact: true });
+	await expect(cup).toHaveAttribute('aria-checked', 'true');
+	await expect(cup.locator('svg[data-shape="cup"]')).toBeAttached();
+
+	// Every shape fits inside the sheet, and arrow keys move through them.
+	const sheetBox = (await form.boundingBox())!;
+	for (const radio of await shapes.all()) {
+		const box = (await radio.boundingBox())!;
+		expect(box.x).toBeGreaterThanOrEqual(sheetBox.x);
+		expect(box.x + box.width).toBeLessThanOrEqual(sheetBox.x + sheetBox.width + 0.5);
+	}
+	await cup.focus();
+	await page.keyboard.press('ArrowLeft');
+	const bowl = form.getByRole('radio', { name: 'Bowl', exact: true });
+	await expect(bowl).toHaveAttribute('aria-checked', 'true');
+	await expect(bowl).toBeFocused();
+	await page.keyboard.press('ArrowRight');
+	await expect(cup).toHaveAttribute('aria-checked', 'true');
+	await expect(cup).toBeFocused();
+
+	await page.getByRole('button', { name: 'Save dish' }).click();
+	await expect(form).toBeHidden();
+	const sheet = page.getByRole('dialog', { name });
+	await expect(sheet).toBeVisible();
+	const plate = sheet.locator('svg[data-plate]');
+	await expect(plate).toHaveAttribute('data-plate', 'matcha-stoneware');
+	await expect(plate).toHaveAttribute('data-shape', 'cup');
+});
+
 test('adds a dish with label, plate, tags, steps and a link, then reads it back', async ({
 	page
 }) => {

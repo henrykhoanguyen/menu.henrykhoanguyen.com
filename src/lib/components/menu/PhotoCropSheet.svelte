@@ -1,7 +1,8 @@
 <script lang="ts">
 	// Frame a cover photo on its plate: drag to move it, pinch, scroll or use the
 	// slider to zoom. The well shows exactly the square cropAndCompressImage will
-	// export, so what sits in the plate here is what the menu shows.
+	// export (laid in perspective in a bowl or cup), so what sits in the plate
+	// here is what the menu shows.
 	// "Cut out food" lifts the food off its background, on the device, and sets
 	// it straight on the plate's glaze; "Full photo" goes back to the original.
 	import { onDestroy, untrack } from 'svelte';
@@ -17,7 +18,7 @@
 		zoomCrop,
 		type PhotoCrop
 	} from '$lib/client/image';
-	import { WELL_RATIO, getPlate, isValidPlateShape, plateOutline } from '$lib/plates';
+	import { getPlate, isValidPlateShape, wellGeometry, wellPhotoPoint } from '$lib/plates';
 	import Sheet from './Sheet.svelte';
 
 	let {
@@ -43,14 +44,12 @@
 	} = $props();
 
 	const uid = $props.id();
-	// The plate radius CeramicPlate draws in its 100x100 viewBox.
-	const R = 46;
 	const STEP = 0.25;
 
 	const plate = $derived(getPlate(plateStyle));
 	const shape = $derived(isValidPlateShape(plateShape) ? plateShape : plate.shape);
-	const wellR = $derived(R * WELL_RATIO[shape]);
-	const well = $derived(plateOutline(shape, wellR));
+	// The same well CeramicPlate serves the photo in.
+	const well = $derived(wellGeometry(shape));
 
 	type Shown = { url: string; width: number; height: number };
 
@@ -174,14 +173,16 @@
 			: `Loading model… ${Math.round(cutting.progress * 100)}%`;
 	});
 
-	// The photo laid out in viewBox units so the crop square fills the well's box.
+	// The photo laid out in viewBox units so the crop square fills the well's
+	// photo square (before the well's perspective transform).
 	const layout = $derived.by(() => {
 		if (!size) return null;
 		const rect = computeCropRect(size.width, size.height, crop);
-		const scale = (wellR * 2) / rect.sw;
+		const { photo } = well;
+		const scale = photo.width / rect.sw;
 		return {
-			x: 50 - wellR - rect.sx * scale,
-			y: 50 - wellR - rect.sy * scale,
+			x: photo.x - rect.sx * scale,
+			y: photo.y - rect.sy * scale,
 			width: size.width * scale,
 			height: size.height * scale
 		};
@@ -195,16 +196,19 @@
 		if (size) crop = panCrop(size.width, size.height, crop, dx, dy);
 	}
 
-	/** The frame (the well's square) in screen pixels, and a point's place in it. */
+	/**
+	 * The frame (the well's photo square) in screen pixels across and down
+	 * (foreshortened in a bowl or cup), and a point's place in it.
+	 */
 	function frame() {
 		const box = stage!.getBoundingClientRect();
 		const scale = box.width / 100;
+		const px = well.photo.width * scale;
 		return {
-			px: wellR * 2 * scale,
-			at: (x: number, y: number) => [
-				((x - box.left) / scale - (50 - wellR)) / (wellR * 2),
-				((y - box.top) / scale - (50 - wellR)) / (wellR * 2)
-			]
+			px,
+			py: px * well.tilt,
+			at: (x: number, y: number) =>
+				wellPhotoPoint(well, (x - box.left) / scale, (y - box.top) / scale)
 		};
 	}
 
@@ -224,9 +228,9 @@
 		const prev = pointers.get(event.pointerId);
 		if (!prev || !size) return;
 		const next = { x: event.clientX, y: event.clientY };
-		const { px, at } = frame();
+		const { px, py, at } = frame();
 		if (pointers.size === 1) {
-			pan((next.x - prev.x) / px, (next.y - prev.y) / px);
+			pan((next.x - prev.x) / px, (next.y - prev.y) / py);
 		} else {
 			// Pinch: scale by the change in finger spread around their midpoint,
 			// and follow the midpoint as it moves.
@@ -235,7 +239,7 @@
 			const after = Math.hypot(next.x - other.x, next.y - other.y);
 			const [ax, ay] = at((prev.x + other.x) / 2, (prev.y + other.y) / 2);
 			if (before > 0) setZoom((crop.zoom * after) / before, ax, ay);
-			pan((next.x - prev.x) / 2 / px, (next.y - prev.y) / 2 / px);
+			pan((next.x - prev.x) / 2 / px, (next.y - prev.y) / 2 / py);
 		}
 		pointers.set(event.pointerId, next);
 	}
@@ -330,7 +334,9 @@
 			{#if layout && photoUrl}
 				<!-- The whole photo, faint, so the parts outside the well stay in view. -->
 				<svg viewBox="0 0 100 100" class="absolute inset-0 size-full" aria-hidden="true">
-					<image href={photoUrl} {...layout} preserveAspectRatio="none" opacity="0.35" />
+					<g transform={well.transform || undefined}>
+						<image href={photoUrl} {...layout} preserveAspectRatio="none" opacity="0.35" />
+					</g>
 				</svg>
 			{/if}
 			<CeramicPlate {plateStyle} {plateShape} class="absolute inset-0" />
@@ -341,7 +347,7 @@
 					aria-hidden="true"
 				>
 					<defs>
-						<clipPath id="{uid}-well"><path d={well} /></clipPath>
+						<clipPath id="{uid}-well"><path d={well.path} /></clipPath>
 						<!-- The contact shadow CeramicPlate gives a cutout on the glaze. -->
 						<filter id="{uid}-contact" x="-20%" y="-20%" width="140%" height="140%">
 							<feDropShadow
@@ -354,16 +360,18 @@
 						</filter>
 					</defs>
 					<g clip-path="url(#{uid}-well)">
-						<image
-							href={photoUrl}
-							{...layout}
-							preserveAspectRatio="none"
-							filter={mode === 'cutout' ? `url(#${uid}-contact)` : undefined}
-							data-crop-photo
-							data-cutout={mode === 'cutout' ? '' : undefined}
-						/>
+						<g transform={well.transform || undefined}>
+							<image
+								href={photoUrl}
+								{...layout}
+								preserveAspectRatio="none"
+								filter={mode === 'cutout' ? `url(#${uid}-contact)` : undefined}
+								data-crop-photo
+								data-cutout={mode === 'cutout' ? '' : undefined}
+							/>
+						</g>
 					</g>
-					<path d={well} fill="none" stroke={plate.accent} stroke-width="0.8" />
+					<path d={well.path} fill="none" stroke={plate.accent} stroke-width="0.8" />
 				</svg>
 			{:else}
 				<p
