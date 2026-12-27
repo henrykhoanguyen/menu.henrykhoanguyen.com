@@ -241,6 +241,36 @@ function radial(shape: PlateShape, t: number): [number, number] {
 	}
 }
 
+/**
+ * How far (x, y) sits from the centre, measured in plate outlines: 1 on the
+ * outline itself, WELL_RATIO[shape] on the well's edge. (x, y) are fractions
+ * of the radius. The plate renderer (scripts/generate-plates.mjs) shades by
+ * this, so the rendered well lines up with the well clip in CeramicPlate.
+ */
+export function plateExtent(shape: PlateShape, x: number, y: number): number {
+	const t = Math.atan2(y, x);
+	const r = Math.hypot(x, y);
+	switch (shape) {
+		case 'oval':
+			return Math.hypot(x, y / 0.76);
+		case 'scalloped':
+			return r / (0.955 + 0.045 * Math.cos(14 * t));
+		case 'soft-square':
+			return Math.pow(Math.pow(Math.abs(x), 4) + Math.pow(Math.abs(y), 4), 0.25) / 0.9;
+		default:
+			return r;
+	}
+}
+
+/** The photographic plate image for a plate (in its own shape unless overridden). */
+export function plateImageUrl(
+	plateId: string | null | undefined,
+	shape?: PlateShape | null
+): string {
+	const plate = getPlate(plateId);
+	return `/plates/${plate.id}/${isValidPlateShape(shape) ? shape : plate.shape}.webp`;
+}
+
 /** SVG path data for a plate outline of radius `r` around (cx, cy). */
 export function plateOutline(shape: PlateShape, r: number, cx = 50, cy = 50): string {
 	const points: string[] = [];

@@ -104,7 +104,7 @@ test('edits a dish and uploads a real cover photo', async ({ page }) => {
 	const saved = await (await page.request.get(`/api/dishes/${dish.id}`)).json();
 	expect(saved.name).toBe(renamed);
 	expect(saved.coverUrl).toMatch(/^\/api\/photos\//);
-	await expect(cover.locator('image')).toHaveAttribute('href', saved.coverUrl);
+	await expect(cover.locator('image[data-dish-photo]')).toHaveAttribute('href', saved.coverUrl);
 	const photo = await page.request.get(saved.coverUrl);
 	expect(photo.status()).toBe(200);
 	expect(photo.headers()['content-type']).toMatch(/^image\/(webp|jpeg)$/);
@@ -118,7 +118,10 @@ test('edits a dish and uploads a real cover photo', async ({ page }) => {
 	// The cover shows on the menu card too.
 	await updated.getByRole('button', { name: 'Close' }).click();
 	await search(page, renamed);
-	await expect(card(page, renamed).locator('image')).toHaveAttribute('href', saved.coverUrl);
+	await expect(card(page, renamed).locator('image[data-dish-photo]')).toHaveAttribute(
+		'href',
+		saved.coverUrl
+	);
 });
 
 test('searches, filters by label and by ingredient tag', async ({ page }) => {

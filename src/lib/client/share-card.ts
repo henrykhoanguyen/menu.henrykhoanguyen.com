@@ -4,16 +4,16 @@
 // a card matches what the household sees in the app.
 //
 // Every render ends in canvas.toBlob('image/png'), so the result is always a
-// real PNG: a missing or broken cover photo falls back to the glazed plate
-// with the dish's initial.
+// real PNG: a missing or broken cover photo falls back to the plate with the
+// dish's initial, and a plate photograph that won't load to a plain glaze.
 
 import { dishInitial, cookStamp, dishCountLabel } from '$lib/menu';
 import {
 	WELL_RATIO,
 	getPlate,
 	isValidPlateShape,
+	plateImageUrl,
 	plateOutline,
-	plateSpeckles,
 	type PlateShape
 } from '$lib/plates';
 import {
@@ -141,13 +141,21 @@ function drawLines(ctx: Ctx, lines: string[], x: number, y: number, lineHeight: 
 
 // --- Plate ----------------------------------------------------------------------
 
+/** The plate's studio photograph, or null if it can't be loaded (drawPlate then glazes flat). */
+function loadPlateImage(dish: { plateStyle: string; plateShape: string }): Promise<Photo | null> {
+	const shape = isValidPlateShape(dish.plateShape) ? dish.plateShape : null;
+	return loadPhoto(plateImageUrl(dish.plateStyle, shape));
+}
+
 /**
- * The same plate CeramicPlate.svelte draws, on canvas: the plate's 100x100
- * geometry scaled into a `size` box centred on (cx, cy).
+ * The same plate CeramicPlate.svelte shows, on canvas: the plate photograph
+ * scaled into a `size` box centred on (cx, cy), with the dish photo clipped
+ * to the well and the rim's shadow laid over its edge.
  */
 function drawPlate(
 	ctx: Ctx,
 	dish: { name: string; plateStyle: string; plateShape: string },
+	plateImage: Photo | null,
 	photo: Photo | null,
 	cx: number,
 	cy: number,
@@ -157,85 +165,29 @@ function drawPlate(
 	const shape: PlateShape = isValidPlateShape(dish.plateShape) ? dish.plateShape : plate.shape;
 	const R = 46;
 	const wellR = R * WELL_RATIO[shape];
-	const body = new Path2D(plateOutline(shape, R));
 	const well = new Path2D(plateOutline(shape, wellR));
+	const unit = size / 100;
 
 	ctx.save();
 	ctx.translate(cx - size / 2, cy - size / 2);
-	ctx.scale(size / 100, size / 100);
+	ctx.scale(unit, unit);
 
-	// Pottery-on-linen shadow.
-	ctx.save();
-	ctx.translate(0, 2.2);
-	ctx.globalAlpha = 0.12;
-	ctx.fillStyle = '#2B241E';
-	ctx.fill(body);
-	ctx.restore();
-
-	ctx.fillStyle = plate.glaze;
-	ctx.fill(body);
-	ctx.lineWidth = plate.finish === 'rimmed' ? 3.2 : 1.4;
-	ctx.strokeStyle = plate.rim;
-	ctx.stroke(body);
-
-	if (plate.finish === 'striped') {
-		ctx.lineWidth = 1.6;
-		ctx.strokeStyle = plate.accent;
-		ctx.stroke(new Path2D(plateOutline(shape, R - 4)));
-		ctx.lineWidth = 0.6;
+	if (plateImage && plateImage.width > 0) {
+		ctx.drawImage(plateImage, 0, 0, 100, 100);
+	} else {
+		// Fallback: a plain glazed plate with a soft shadow.
+		const body = new Path2D(plateOutline(shape, R));
+		ctx.save();
+		ctx.translate(0, 2.2);
+		ctx.globalAlpha = 0.12;
+		ctx.fillStyle = '#2B241E';
+		ctx.fill(body);
+		ctx.restore();
+		ctx.fillStyle = plate.glaze;
+		ctx.fill(body);
+		ctx.lineWidth = 1.4;
 		ctx.strokeStyle = plate.rim;
-		ctx.stroke(new Path2D(plateOutline(shape, R - 7)));
-	}
-
-	if (plate.finish === 'celadon') {
-		const pool = ctx.createRadialGradient(50, 50, 0, 50, 50, wellR);
-		pool.addColorStop(0, plate.glaze);
-		pool.addColorStop(1, plate.accent);
-		ctx.fillStyle = pool;
-	} else ctx.fillStyle = plate.finish === 'terracotta' ? plate.accent : plate.glaze;
-	ctx.fill(well);
-	ctx.lineWidth = plate.finish === 'rimmed' ? 1.2 : 0.8;
-	ctx.strokeStyle = plate.accent;
-	ctx.stroke(well);
-
-	// Depth: the well darkens slightly towards its edge.
-	const depth = ctx.createRadialGradient(50, 47, 0, 50, 47, wellR * 1.1);
-	depth.addColorStop(0, 'rgba(0,0,0,0)');
-	depth.addColorStop(0.75, `rgba(0,0,0,${shape === 'bowl' ? 0.1 : 0.03})`);
-	depth.addColorStop(1, `rgba(0,0,0,${shape === 'bowl' ? 0.22 : 0.08})`);
-	ctx.fillStyle = depth;
-	ctx.fill(well);
-
-	if (plate.finish === 'speckled' || plate.speckle) {
-		ctx.save();
-		ctx.clip(body);
-		ctx.globalAlpha = 0.7;
-		ctx.fillStyle = plate.speckle ?? plate.rim;
-		for (const f of plateSpeckles(plate.id, plate.finish === 'speckled' ? 34 : 14, R - 4)) {
-			ctx.beginPath();
-			ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-			ctx.fill();
-		}
-		ctx.restore();
-	}
-
-	if (plate.finish === 'crackle') {
-		ctx.save();
-		ctx.clip(body);
-		ctx.globalAlpha = 0.7;
-		ctx.strokeStyle = plate.accent;
-		ctx.lineWidth = 0.35;
-		ctx.lineCap = 'round';
-		const points = plateSpeckles(`${plate.id}-crackle`, 16, R - 6);
-		points.forEach((p, i) => {
-			const q = points[(i + 5) % points.length];
-			ctx.beginPath();
-			ctx.moveTo(p.x, p.y);
-			ctx.lineTo((p.x + q.x) / 2 + (i % 2 ? 3 : -3), (p.y + q.y) / 2 + (i % 3 ? -2 : 2));
-			ctx.lineTo((p.x + q.x * 2) / 3, (p.y + q.y * 2) / 3);
-			ctx.stroke();
-		});
-		ctx.restore();
+		ctx.stroke(body);
 	}
 
 	if (photo && photo.width > 0 && photo.height > 0) {
@@ -247,10 +199,34 @@ function drawPlate(
 		const w = photo.width * scale;
 		const h = photo.height * scale;
 		ctx.drawImage(photo, 50 - w / 2, 50 - h / 2, w, h);
+
+		// The rim's shadow falls into the well, away from the top-left key
+		// light, plus ambient occlusion all round where food meets glaze. The
+		// shadow is cast by an off-canvas copy of the well's surround, so only
+		// its blurred shadow lands in the clip.
+		const blur = 1.4 * unit;
+		const outside = new Path2D();
+		outside.rect(-10, -10, 120, 120);
+		outside.addPath(well);
+		ctx.fillStyle = '#000';
+		ctx.strokeStyle = '#000';
+		ctx.shadowColor = `rgba(30, 22, 16, ${shape === 'bowl' ? 0.55 : 0.4})`;
+		ctx.shadowBlur = blur * 2;
+		ctx.shadowOffsetX = 0.9 * unit + 1000;
+		ctx.shadowOffsetY = 1.2 * unit;
+		ctx.save();
+		ctx.translate(-1000 / unit, 0);
+		ctx.fill(outside, 'evenodd');
 		ctx.restore();
-		ctx.lineWidth = 0.8;
-		ctx.strokeStyle = plate.accent;
+		ctx.shadowColor = 'rgba(30, 22, 16, 0.22)';
+		ctx.shadowOffsetX = 1000;
+		ctx.shadowOffsetY = 0;
+		ctx.lineWidth = 2;
+		ctx.save();
+		ctx.translate(-1000 / unit, 0);
 		ctx.stroke(well);
+		ctx.restore();
+		ctx.restore();
 	} else {
 		const initial = dishInitial(dish.name);
 		if (initial) {
@@ -265,17 +241,11 @@ function drawPlate(
 		}
 	}
 
-	// Glaze sheen.
-	ctx.save();
-	ctx.clip(body);
-	ctx.globalAlpha = plate.finish === 'matte' || plate.finish === 'terracotta' ? 0.08 : 0.18;
-	ctx.fillStyle = '#FFFFFF';
-	ctx.beginPath();
-	ctx.ellipse(36, 30, 16, 8, (-30 * Math.PI) / 180, 0, Math.PI * 2);
-	ctx.fill();
 	ctx.restore();
+}
 
-	ctx.restore();
+function closeAll(images: (Photo | null)[]) {
+	for (const image of images) if (image && 'close' in image) (image as ImageBitmap).close();
 }
 
 // --- Cards ----------------------------------------------------------------------
@@ -284,11 +254,11 @@ function drawPlate(
 export async function renderDishCardPng(dish: ShareDish, themeId: ThemeId): Promise<Blob> {
 	const t = THEMES[themeId].tokens;
 	const { canvas, ctx } = createCanvas();
-	const photo = await loadPhoto(dish.coverUrl);
+	const [photo, plateImage] = await Promise.all([loadPhoto(dish.coverUrl), loadPlateImage(dish)]);
 	const cx = CARD_WIDTH / 2;
 
 	drawGround(ctx, t);
-	drawPlate(ctx, dish, photo, cx, 430, 600);
+	drawPlate(ctx, dish, plateImage, photo, cx, 430, 600);
 
 	ctx.textAlign = 'center';
 	ctx.textBaseline = 'alphabetic';
@@ -315,7 +285,7 @@ export async function renderDishCardPng(dish: ShareDish, themeId: ThemeId): Prom
 	if (tags.length) drawTags(ctx, t, tags, cx, y + 44);
 
 	drawFooter(ctx, t);
-	if (photo && 'close' in photo) (photo as ImageBitmap).close();
+	closeAll([photo, plateImage]);
 	return toPng(canvas);
 }
 
@@ -384,7 +354,10 @@ export async function renderMenuCardPng(
 	const t = THEMES[themeId].tokens;
 	const { canvas, ctx } = createCanvas();
 	const picked = selectMenuCardDishes(dishes, MENU_CARD_LIMIT);
-	const photos = await Promise.all(picked.map((dish) => loadPhoto(dish.coverUrl)));
+	const [photos, plateImages] = await Promise.all([
+		Promise.all(picked.map((dish) => loadPhoto(dish.coverUrl))),
+		Promise.all(picked.map(loadPlateImage))
+	]);
 	const cx = CARD_WIDTH / 2;
 
 	drawGround(ctx, t);
@@ -417,7 +390,8 @@ export async function renderMenuCardPng(
 		items.forEach((dish, i) => {
 			const centreX = startX + cellW * i + cellW / 2;
 			const top = rowTops[row];
-			drawPlate(ctx, dish, photos[row * cols + i], centreX, top + plateSize / 2, plateSize);
+			const k = row * cols + i;
+			drawPlate(ctx, dish, plateImages[k], photos[k], centreX, top + plateSize / 2, plateSize);
 			const name = wrapLines(dish.name, 16, 2);
 			ctx.fillStyle = t.ink;
 			ctx.font = `400 32px ${DISPLAY}`;
@@ -440,7 +414,7 @@ export async function renderMenuCardPng(
 	}
 
 	drawFooter(ctx, t);
-	for (const photo of photos) if (photo && 'close' in photo) (photo as ImageBitmap).close();
+	closeAll([...photos, ...plateImages]);
 	return toPng(canvas);
 }
 
