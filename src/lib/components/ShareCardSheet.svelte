@@ -49,7 +49,7 @@
 	const title = $derived(
 		card?.kind === 'dish' ? card.dish.name : card ? card.householdName || 'Our menu' : ''
 	);
-	const filename = $derived(card ? shareCardFilename(card.kind, title) : 'mynu.png');
+	const filename = $derived(card ? shareCardFilename(card.kind, title) : 'menu.png');
 	const heading = $derived(card?.kind === 'menu' ? 'Share the menu' : 'Share this dish');
 
 	// Each time the sheet opens, start from the app's current theme.

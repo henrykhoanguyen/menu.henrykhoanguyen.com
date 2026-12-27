@@ -1,5 +1,5 @@
 ---
-name: Mynu
+name: Menu
 description: A household's own menu, served on handmade ceramic plates.
 colors:
   warm-bg: '#FBF7F0'
@@ -76,13 +76,13 @@ components:
     textColor: '{colors.terracotta}'
 ---
 
-# Design System: Mynu
+# Design System: Menu
 
 ## Overview
 
 **Creative North Star: "The Handmade Table"**
 
-Mynu should feel like a shelf of handmade plates in a sunlit kitchen: warm,
+Menu should feel like a shelf of handmade plates in a sunlit kitchen: warm,
 slightly irregular, quietly cared for. Dishes are the heroes and sit on plates
 (circles with a glazed rim); everything around them is calm paper and clay so
 the food photos carry the colour.

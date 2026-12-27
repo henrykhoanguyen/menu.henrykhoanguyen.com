@@ -39,7 +39,7 @@
 		: "Sign in to see what's on your household's menu."}
 >
 	{#if !data.available}
-		<FormAlert message="Mynu can't reach its database right now. Try again soon." />
+		<FormAlert message="Menu can't reach its database right now. Try again soon." />
 	{:else}
 		<form
 			method="POST"
@@ -67,12 +67,11 @@
 				/>
 			{/if}
 			<TextField
-				label="Email"
+				label="Email or username"
 				name="email"
-				type="email"
+				type="text"
 				bind:value={email}
-				autocomplete="email"
-				inputmode="email"
+				autocomplete="username"
 				autocapitalize="off"
 				spellcheck={false}
 				required

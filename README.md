@@ -1,6 +1,6 @@
 # menu.henrykhoanguyen.com
 
-Mynu-inspired recipe keeper, ceramic-plate menu, and household meal planner.
+Menu-inspired recipe keeper, ceramic-plate menu, and household meal planner.
 
 ## Development
 

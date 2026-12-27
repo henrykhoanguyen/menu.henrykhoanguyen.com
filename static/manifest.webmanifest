@@ -1,6 +1,6 @@
 {
-	"name": "Mynu",
-	"short_name": "Mynu",
+	"name": "Menu",
+	"short_name": "Menu",
 	"description": "Recipe keeper, ceramic-plate menu, and household meal log.",
 	"start_url": "/",
 	"scope": "/",

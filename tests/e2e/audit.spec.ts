@@ -5,7 +5,7 @@ import { addDish, gotoReady, isMobile } from './helpers';
 // at the project's viewport (390x844 phone or 1280x800 desktop).
 
 const PAGES = [
-	{ path: '/', h1: 'Mynu' },
+	{ path: '/', h1: 'Menu' },
 	{ path: '/calendar', h1: 'Calendar' },
 	{ path: '/calendar?view=diary', h1: 'Calendar' },
 	{ path: '/pick', h1: 'What to cook' },
@@ -63,7 +63,7 @@ test.beforeAll(async ({ request }) => {
 
 for (const theme of THEMES) {
 	test(`${theme} theme: pages fit, have one h1 and run cleanly`, async ({ page }, testInfo) => {
-		await page.addInitScript((id) => localStorage.setItem('mynu-theme', id), theme);
+		await page.addInitScript((id) => localStorage.setItem('menu-theme', id), theme);
 		const problems = watch(page);
 
 		for (const { path, h1 } of PAGES) {
@@ -103,7 +103,7 @@ for (const theme of THEMES) {
 
 test('keyboard focus is always visible', async ({ page }) => {
 	for (const theme of THEMES) {
-		await page.addInitScript((id) => localStorage.setItem('mynu-theme', id), theme);
+		await page.addInitScript((id) => localStorage.setItem('menu-theme', id), theme);
 		for (const path of ['/', '/settings']) {
 			await gotoReady(page, path);
 			let visited = 0;

@@ -1,8 +1,8 @@
-// Mynu service worker: enough for installability and an offline fallback.
+// Menu service worker: enough for installability and an offline fallback.
 // Only static shell assets are cached. Pages are per-member (they render
 // behind a session) and /api/* is household data, so neither is ever stored:
 // nothing private is left behind on a shared device.
-const CACHE = 'mynu-shell-v2';
+const CACHE = 'menu-shell-v2';
 const SHELL = [
 	'/manifest.webmanifest',
 	'/favicon.svg',
@@ -22,7 +22,7 @@ const OFFLINE_PAGE = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Offline · Mynu</title>
+<title>Offline · Menu</title>
 <style>
 	:root { color-scheme: light dark; }
 	body {
@@ -42,7 +42,7 @@ const OFFLINE_PAGE = `<!doctype html>
 <body>
 <main>
 	<h1>You're offline</h1>
-	<p>Mynu needs a connection to fetch your household's menu. It will be here when you're back online.</p>
+	<p>Menu needs a connection to fetch your household's menu. It will be here when you're back online.</p>
 </main>
 </body>
 </html>`;

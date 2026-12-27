@@ -141,7 +141,7 @@
 </script>
 
 <div class="flex items-end justify-between gap-3">
-	<PageHeader title="Mynu" eyebrow={dishCountLabel(total)} />
+	<PageHeader title="Menu" eyebrow={dishCountLabel(total)} />
 	{#if total > 0}
 		<button
 			type="button"

@@ -5,14 +5,14 @@
 </script>
 
 <svelte:head>
-	<title>{title} · Mynu</title>
+	<title>{title} · Menu</title>
 </svelte:head>
 
 <div
 	class="flex min-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex-col justify-center py-10"
 >
 	<header class="mb-8 flex flex-col items-center text-center">
-		<!-- The Mynu plate: a glazed rim around an empty well. -->
+		<!-- The Menu plate: a glazed rim around an empty well. -->
 		<div
 			class="mb-5 grid size-16 place-items-center rounded-full border-[5px] border-accent bg-surface shadow-plate"
 			aria-hidden="true"

@@ -126,7 +126,7 @@ function drawFooter(ctx: Ctx, t: ThemeTokens) {
 	ctx.fillStyle = t.accent;
 	ctx.font = `400 44px ${DISPLAY}`;
 	setSpacing(ctx, 1);
-	ctx.fillText('Mynu', CARD_WIDTH / 2, y);
+	ctx.fillText('Menu', CARD_WIDTH / 2, y);
 	ctx.fillStyle = t.muted;
 	ctx.font = `500 20px ${SANS}`;
 	setSpacing(ctx, 4);
@@ -465,7 +465,7 @@ export function downloadPng(blob: Blob, filename: string): void {
 export function canShareFiles(): boolean {
 	if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return false;
 	try {
-		const probe = new File([new Uint8Array(8)], 'mynu.png', { type: 'image/png' });
+		const probe = new File([new Uint8Array(8)], 'menu.png', { type: 'image/png' });
 		return navigator.canShare?.({ files: [probe] }) ?? false;
 	} catch {
 		return false;

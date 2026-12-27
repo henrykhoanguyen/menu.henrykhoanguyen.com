@@ -3,7 +3,7 @@ import { checkInvite, registerWithInvite, setSessionCookie } from '$lib/server/a
 import { getDb } from '$lib/server/http';
 import type { Actions, PageServerLoad } from './$types';
 
-const UNAVAILABLE = "Mynu can't reach its database right now. Try again soon.";
+const UNAVAILABLE = "Menu can't reach its database right now. Try again soon.";
 
 export const load: PageServerLoad = async ({ platform, params }) => {
 	const db = getDb(platform);

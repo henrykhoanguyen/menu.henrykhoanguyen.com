@@ -92,21 +92,21 @@ describe('selectMenuCardDishes', () => {
 
 describe('shareCardFilename', () => {
 	it('slugs the title into a png name', () => {
-		expect(shareCardFilename('dish', 'Sunday Roast')).toBe('mynu-dish-sunday-roast.png');
-		expect(shareCardFilename('menu', "Robin's  Kitchen!")).toBe('mynu-menu-robin-s-kitchen.png');
+		expect(shareCardFilename('dish', 'Sunday Roast')).toBe('menu-dish-sunday-roast.png');
+		expect(shareCardFilename('menu', "Robin's  Kitchen!")).toBe('menu-menu-robin-s-kitchen.png');
 		expect(shareCardFilename('dish', 'Phở bò & Crème brûlée')).toBe(
-			'mynu-dish-pho-bo-creme-brulee.png'
+			'menu-dish-pho-bo-creme-brulee.png'
 		);
 	});
 
 	it('falls back when nothing usable is left', () => {
-		expect(shareCardFilename('dish', '日本')).toBe('mynu-dish-dish.png');
-		expect(shareCardFilename('menu', '  ')).toBe('mynu-menu-menu.png');
+		expect(shareCardFilename('dish', '日本')).toBe('menu-dish-dish.png');
+		expect(shareCardFilename('menu', '  ')).toBe('menu-menu-menu.png');
 	});
 
 	it('keeps long titles short', () => {
 		const name = shareCardFilename('dish', 'a very '.repeat(30));
-		expect(name.length).toBeLessThanOrEqual('mynu-dish-'.length + 60 + '.png'.length);
+		expect(name.length).toBeLessThanOrEqual('menu-dish-'.length + 60 + '.png'.length);
 		expect(name).not.toMatch(/-\.png$/);
 	});
 });

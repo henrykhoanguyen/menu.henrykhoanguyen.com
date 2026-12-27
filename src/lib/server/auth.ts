@@ -7,7 +7,7 @@
 import type { Cookies } from '@sveltejs/kit';
 import { generateToken, hashPassword, sha256Hex, verifyPassword } from './crypto';
 
-export const SESSION_COOKIE = 'mynu_session';
+export const SESSION_COOKIE = 'menu_session';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const MIN_PASSWORD_LENGTH = 8;
@@ -38,12 +38,23 @@ const toSessionUser = (row: UserRow): SessionUser => ({
 // --- Input validation -------------------------------------------------------
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,63}$/;
 
-function cleanEmail(value: unknown): string | null {
+/**
+ * A sign-in identifier: an email address or a bare username such as `homecook`.
+ * Both live in `users.email`, trimmed and lowercased. `email` stays the primary
+ * field; `username` is accepted as an alias for clients that send it.
+ */
+export function cleanIdentifier(input: Record<string, unknown>): string | null {
+	const value = input.email ?? input.username;
 	if (typeof value !== 'string') return null;
-	const email = value.trim().toLowerCase();
-	return email.length <= 254 && EMAIL_RE.test(email) ? email : null;
+	const id = value.trim().toLowerCase();
+	if (id.includes('@')) return id.length <= 254 && EMAIL_RE.test(id) ? id : null;
+	return USERNAME_RE.test(id) ? id : null;
 }
+
+const INVALID_IDENTIFIER =
+	'Enter a valid email or a username (3–64 letters, numbers, dots, dashes or underscores).';
 
 function cleanName(value: unknown, max = 80): string | null {
 	if (typeof value !== 'string') return null;
@@ -167,15 +178,15 @@ export async function setupHousehold(
 	input: Record<string, unknown>,
 	now = new Date()
 ): Promise<Result<Authenticated>> {
-	if (!(await needsSetup(db))) return fail(403, 'This Mynu is already set up. Sign in instead.');
+	if (!(await needsSetup(db))) return fail(403, 'This Menu is already set up. Sign in instead.');
 
 	const householdName = cleanName(input.householdName);
 	const name = cleanName(input.name);
-	const email = cleanEmail(input.email);
+	const email = cleanIdentifier(input);
 	const passwordError = checkPassword(input.password);
 	if (!householdName) return fail(400, 'Give your household a name.');
 	if (!name) return fail(400, 'Tell us your name.');
-	if (!email) return fail(400, 'Enter a valid email address.');
+	if (!email) return fail(400, INVALID_IDENTIFIER);
 	if (passwordError) return fail(400, passwordError);
 
 	const householdId = crypto.randomUUID();
@@ -204,7 +215,7 @@ export async function setupHousehold(
 		insertSession
 	]);
 	if (insertUser.meta.changes !== 1) {
-		return fail(403, 'This Mynu is already set up. Sign in instead.');
+		return fail(403, 'This Menu is already set up. Sign in instead.');
 	}
 
 	return ok({
@@ -222,9 +233,9 @@ export async function login(
 	input: Record<string, unknown>,
 	now = new Date()
 ): Promise<Result<Authenticated>> {
-	const email = cleanEmail(input.email);
+	const email = cleanIdentifier(input);
 	const password = typeof input.password === 'string' ? input.password : '';
-	const rejected = fail(401, "That email and password don't match.");
+	const rejected = fail(401, "That email or username and password don't match.");
 	if (!email || !password || password.length > MAX_PASSWORD_LENGTH) return rejected;
 
 	const row = await db
@@ -409,14 +420,14 @@ export async function registerWithInvite(
 	if (problem || !invite) return problem ?? fail(404, 'Invite not found.');
 
 	const name = cleanName(input.name);
-	const email = cleanEmail(input.email);
+	const email = cleanIdentifier(input);
 	const passwordError = checkPassword(input.password);
 	if (!name) return fail(400, 'Tell us your name.');
-	if (!email) return fail(400, 'Enter a valid email address.');
+	if (!email) return fail(400, INVALID_IDENTIFIER);
 	if (passwordError) return fail(400, passwordError);
 
 	const taken = await db.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first();
-	if (taken) return fail(409, 'That email already has an account. Sign in instead.');
+	if (taken) return fail(409, 'That email or username already has an account. Sign in instead.');
 
 	const userId = crypto.randomUUID();
 	const passwordHash = await hashPassword(input.password as string);
@@ -452,7 +463,7 @@ export async function registerWithInvite(
 		]);
 	} catch (err) {
 		if (isUniqueEmailError(err)) {
-			return fail(409, 'That email already has an account. Sign in instead.');
+			return fail(409, 'That email or username already has an account. Sign in instead.');
 		}
 		throw err;
 	}

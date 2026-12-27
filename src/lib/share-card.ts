@@ -85,7 +85,7 @@ export function selectMenuCardDishes<T extends MenuCardDish>(
 		.slice(0, Math.max(0, limit));
 }
 
-/** A tidy file name: `mynu-dish-sunday-roast.png`, `mynu-menu-e2e-kitchen.png`. */
+/** A tidy file name: `menu-dish-sunday-roast.png`, `menu-menu-e2e-kitchen.png`. */
 export function shareCardFilename(kind: 'dish' | 'menu', title: string): string {
 	const slug = title
 		.normalize('NFKD')
@@ -95,5 +95,5 @@ export function shareCardFilename(kind: 'dish' | 'menu', title: string): string 
 		.replace(/^-+|-+$/g, '')
 		.slice(0, 60)
 		.replace(/-+$/, '');
-	return `mynu-${kind}-${slug || kind}.png`;
+	return `menu-${kind}-${slug || kind}.png`;
 }
