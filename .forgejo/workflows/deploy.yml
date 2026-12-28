@@ -98,11 +98,8 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "Target: $sha"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
+      # No setup-node: the runner's ubuntu-latest image (node:24-bookworm)
+      # already matches .nvmrc.
       - name: Ensure jq
         shell: bash
         run: |

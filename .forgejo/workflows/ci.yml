@@ -12,16 +12,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  # One job in the Playwright image: Node, Chromium and its OS deps come
+  # preinstalled, and npm ci and the build run once. Keep the image tag in
+  # step with @playwright/test in package.json.
+  ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -38,26 +38,11 @@ jobs:
       - name: Build
         run: npm run build
 
-  e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Install Playwright Chromium
-        run: npx playwright install --with-deps chromium
-
-      # playwright.config.ts builds and serves the app on :4173.
-      - name: Smoke tests
-        run: npx playwright test
+      # Serves the build above on :4173 instead of building again.
+      - name: E2E tests
+        env:
+          PLAYWRIGHT_SKIP_BUILD: '1'
+        run: PLAYWRIGHT_SKIP_BUILD=1 npx playwright test
 
   # A green PR from this repo gets a Telegram notice with Approve & merge /
   # Reject buttons, handled by the cicd-approver bot behind DEPLOY_BOT_TOKEN.
@@ -65,7 +50,7 @@ jobs:
   # secret or a Telegram error only logs. The approver ignores this job's own
   # status when it re-checks CI.
   notify-pr:
-    needs: [check, e2e]
+    needs: [ci]
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -190,7 +175,7 @@ jobs:
   # with Dry run / Deploy / Deny buttons for the cicd-approver bot, which
   # dispatches deploy.yml. The callback data carries this repo's key, "menu".
   queue-deploy:
-    needs: [check, e2e]
+    needs: [ci]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5

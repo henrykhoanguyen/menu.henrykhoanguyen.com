@@ -7,6 +7,9 @@ export const DESKTOP = { width: 1280, height: 800 };
 
 const desktopChrome = devices['Desktop Chrome'];
 
+// CI builds once before the E2E step; PLAYWRIGHT_SKIP_BUILD=1 serves that build.
+const skipBuild = process.env.PLAYWRIGHT_SKIP_BUILD === '1';
+
 export default defineConfig({
 	testDir: 'tests/e2e',
 	forbidOnly: !!process.env.CI,
@@ -24,7 +27,8 @@ export default defineConfig({
 	projects: [
 		// Signs in (or sets up the household on a fresh database) once.
 		{ name: 'setup', testMatch: /auth\.setup\.ts/ },
-		// Every flow runs on a phone and on a desktop browser.
+		// Every flow runs on a phone; the desktop browser covers the smoke, audit
+		// and auth specs, where layout differences matter most.
 		{
 			name: 'mobile',
 			testIgnore: /household\.spec\.ts/,
@@ -39,7 +43,7 @@ export default defineConfig({
 		},
 		{
 			name: 'desktop',
-			testIgnore: /household\.spec\.ts/,
+			testMatch: /(smoke|audit|auth)\.spec\.ts/,
 			use: { ...desktopChrome, viewport: DESKTOP, storageState: AUTH_STATE },
 			dependencies: ['setup']
 		},
@@ -56,7 +60,9 @@ export default defineConfig({
 	webServer: {
 		// `vite preview` emulates the D1 binding with local state in .wrangler/,
 		// so apply the migrations there first.
-		command: 'npm run build && npm run db:migrate:local && npm run preview -- --port 4173',
+		command: skipBuild
+			? 'npm run db:migrate:local && npm run preview -- --port 4173'
+			: 'npm run build && npm run db:migrate:local && npm run preview -- --port 4173',
 		port: 4173,
 		reuseExistingServer: !process.env.CI,
 		timeout: 180_000
