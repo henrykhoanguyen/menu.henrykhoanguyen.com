@@ -1,9 +1,10 @@
 // Cuts the food out of a cover photo, on the device, so it can sit straight on
-// the plate's glaze. The segmentation model (IS-Net via transformers.js) only
-// loads when someone taps "Cut out food": the library is a lazy chunk, and its
-// weights and WebAssembly runtime come from the Hugging Face and jsDelivr CDNs
-// into the browser's Cache Storage, so later dishes cut out without a download.
-// Nothing is bundled into static/ or the Worker.
+// the plate's glaze. The segmentation model (U-2-Netp on ONNX Runtime Web) only
+// runs when someone taps "Cut out food", in a Web Worker made for that one
+// cutout and terminated after it, so its memory never stays with the tab. The
+// 4.6 MB model comes from Hugging Face, checked against a pinned SHA-256 and
+// kept in Cache Storage, and the WebAssembly runtime from jsDelivr; nothing is
+// bundled into static/ or the Cloudflare Worker. See cutout.worker.ts.
 //
 // The cutout comes back as a transparent PNG padded to a square, plus a
 // PhotoCrop that centres the food in the plate's well with room to spare.
@@ -20,8 +21,12 @@ import {
 	type PhotoCrop,
 	type Source
 } from './image';
+import { MODEL_EDGE, type WorkerReply, type WorkerRequest } from './cutout-model';
 
-/** The model runs at 1024px; anything much larger only costs memory. */
+/**
+ * The photo the cutout keeps, at most this many pixels on its long edge. The
+ * model itself reads a 320px copy; its mask is scaled back up to this size.
+ */
 export const CUTOUT_EDGE = 1600;
 /** Alpha below this (of 255) is the model's haze, not food. */
 export const ALPHA_THRESHOLD = 32;
@@ -35,7 +40,7 @@ export const NOISE_SHARE = 0.004;
  */
 export const CUTOUT_PADDING = 0.15;
 
-export const CUTOUT_MODEL = 'imgly/isnet-general-onnx';
+export const CUTOUT_MODEL = 'BritishWerewolf/U-2-Netp';
 
 export type CutoutProgress = {
 	stage: 'loading' | 'cutting';
@@ -149,59 +154,94 @@ export function toCutoutError(err: unknown): CutoutError {
 
 // --- The model --------------------------------------------------------------------
 
-type Remover = (image: Blob) => Promise<Blob>;
-type Loader = (onProgress?: (progress: CutoutProgress) => void) => Promise<Remover>;
-
-/**
- * A Segmenter that loads its model on first use and keeps it. A load that
- * fails is forgotten, so the next tap tries again.
- */
-export function createLazySegmenter(load: Loader): Segmenter {
-	let loading: Promise<Remover> | null = null;
-	return async (image, onProgress) => {
-		onProgress?.({ stage: 'loading' });
-		loading ??= load(onProgress).catch((err) => {
-			loading = null;
-			throw err;
-		});
-		const remove = await loading;
-		onProgress?.({ stage: 'cutting' });
-		return remove(image);
-	};
-}
-
-/** Folds transformers.js download events into one 0..1 progress. */
-export function modelProgress(
-	onProgress?: (progress: CutoutProgress) => void
-): (info: { status: string; progress?: number }) => void {
-	return (info) => {
-		if (info.status === 'progress_total' && typeof info.progress === 'number') {
-			onProgress?.({ stage: 'loading', progress: Math.min(1, Math.max(0, info.progress / 100)) });
-		}
-	};
-}
-
-const loadModel: Loader = async (onProgress) => {
-	if (import.meta.env.SSR) throw new Error('Cutouts run in the browser.');
-	const { env, pipeline, RawImage } = await import('@huggingface/transformers');
-	// Weights from the Hugging Face CDN, cached in Cache Storage after the first time.
-	env.allowLocalModels = false;
-	env.useBrowserCache = true;
-	const open = (device: 'webgpu' | 'wasm') =>
-		pipeline('background-removal', CUTOUT_MODEL, {
-			device,
-			dtype: 'fp16',
-			progress_callback: modelProgress(onProgress)
-		});
-	const gpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
-	const remover = gpu ? await open('webgpu').catch(() => open('wasm')) : await open('wasm');
-	return async (image) => {
-		const result = await remover(await RawImage.fromBlob(image));
-		return (await result.toBlob('image/png')) as Blob;
-	};
+/** The part of a Worker the cutout talks to, so tests can stand one in. */
+export type MaskWorker = {
+	onmessage: ((event: MessageEvent<WorkerReply>) => void) | null;
+	onerror: ((event: ErrorEvent) => void) | null;
+	postMessage(message: WorkerRequest, transfer: Transferable[]): void;
+	terminate(): void;
 };
 
-const defaultSegmenter = createLazySegmenter(loadModel);
+function spawnWorker(): MaskWorker {
+	if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') {
+		throw new Error('Web Workers or WebAssembly are not supported.');
+	}
+	// Keeps the worker, and the runtime inside it, out of the server build.
+	if (import.meta.env.SSR) throw new Error('Cutouts run in the browser.');
+	return new Worker(new URL('./cutout.worker.ts', import.meta.url), {
+		type: 'module',
+		name: 'menu-cutout'
+	}) as MaskWorker;
+}
+
+/**
+ * Asks a fresh worker for the food's MODEL_EDGE-square alpha mask of `rgba`,
+ * then terminates it whatever happens, so its memory goes straight back.
+ */
+export async function maskInWorker(
+	rgba: ArrayBuffer,
+	onProgress?: (progress: CutoutProgress) => void,
+	spawn: () => MaskWorker = spawnWorker
+): Promise<Uint8ClampedArray> {
+	const worker = spawn();
+	try {
+		return await new Promise<Uint8ClampedArray>((resolve, reject) => {
+			worker.onmessage = ({ data }) => {
+				if (data.type === 'progress') onProgress?.({ stage: 'loading', progress: data.progress });
+				else if (data.type === 'cutting') onProgress?.({ stage: 'cutting' });
+				else if (data.type === 'mask') resolve(new Uint8ClampedArray(data.mask));
+				else reject(new Error(data.message));
+			};
+			worker.onerror = (event) => {
+				event.preventDefault?.();
+				reject(new Error(event.message || 'The food finder stopped unexpectedly.'));
+			};
+			worker.postMessage({ rgba }, [rgba]);
+		});
+	} finally {
+		worker.terminate();
+	}
+}
+
+/**
+ * The real Segmenter: the model reads a MODEL_EDGE-square copy of the photo,
+ * and its mask, smoothly scaled back up, becomes the alpha of the full photo,
+ * so the food keeps every pixel of detail.
+ */
+export async function segmentWithModel(
+	image: Blob,
+	onProgress?: (progress: CutoutProgress) => void,
+	spawn?: () => MaskWorker
+): Promise<Blob> {
+	onProgress?.({ stage: 'loading' });
+	const photo = await decodeImage(image);
+	try {
+		const small = makeCanvas(MODEL_EDGE, MODEL_EDGE);
+		small.context.imageSmoothingQuality = 'high';
+		small.context.drawImage(photo.image, 0, 0, MODEL_EDGE, MODEL_EDGE);
+		const rgba = small.context.getImageData(0, 0, MODEL_EDGE, MODEL_EDGE).data.buffer;
+		const alpha = await maskInWorker(rgba as ArrayBuffer, onProgress, spawn);
+
+		const mask = makeCanvas(MODEL_EDGE, MODEL_EDGE);
+		const pixels = mask.context.createImageData(MODEL_EDGE, MODEL_EDGE);
+		for (let i = 0; i < alpha.length; i++) pixels.data[i * 4 + 3] = alpha[i];
+		mask.context.putImageData(pixels, 0, 0);
+
+		const out = makeCanvas(photo.width, photo.height);
+		out.context.drawImage(photo.image, 0, 0, photo.width, photo.height);
+		out.context.globalCompositeOperation = 'destination-in';
+		out.context.imageSmoothingEnabled = true;
+		out.context.imageSmoothingQuality = 'high';
+		out.context.drawImage(mask.context.canvas, 0, 0, photo.width, photo.height);
+		const blob = await out.encode('image/png', 1);
+		if (!blob) throw new Error('This browser could not save the cutout.');
+		return blob;
+	} finally {
+		photo.close();
+	}
+}
+
+const defaultSegmenter: Segmenter = (image, onProgress) => segmentWithModel(image, onProgress);
 let override: Segmenter | null = null;
 
 /** Replaces the model, for tests; pass null to restore it. */

@@ -117,9 +117,9 @@ jobs:
                   ]]
                 )}
               }') || return 1
-            curl -sS --fail-with-body --max-time 30 -o /tmp/pr-notice-resp \
-              -H "Content-Type: application/json" --data "$body" \
-              "https://api.telegram.org/bot${DEPLOY_BOT_TOKEN}/sendMessage" 2>/dev/null
+            printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$DEPLOY_BOT_TOKEN" |
+              curl -sS --fail-with-body --max-time 30 -K - -o /tmp/pr-notice-resp \
+                -H "Content-Type: application/json" --data "$body" 2>/dev/null
           }
           if send true; then
             echo "PR #${PR_NUMBER} notice sent"
@@ -161,10 +161,9 @@ jobs:
           desc="chat=$chat msg=$msg kind=pr pr=$PR_NUMBER"
           body=$(jq -n --arg d "$desc" \
             '{state: "success", context: "telegram/notice", description: $d}') || exit 0
-          if curl -sS --fail-with-body --max-time 30 -o /tmp/notice-status-resp \
-                -H "Authorization: token ${FORGEJO_TOKEN}" \
-                -H "Content-Type: application/json" \
-                --data "$body" "$STATUS_URL" 2>/dev/null; then
+          if printf 'header = "Authorization: token %s"\n' "$FORGEJO_TOKEN" |
+            curl -sS --fail-with-body --max-time 30 -K - -o /tmp/notice-status-resp \
+              -H "Content-Type: application/json" --data "$body" "$STATUS_URL" 2>/dev/null; then
             echo "telegram/notice = $desc on ${HEAD_SHA}"
           else
             echo "::warning::failed to set telegram/notice status"

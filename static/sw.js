@@ -64,10 +64,13 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
 	// Dropping old caches also clears any HTML that earlier versions stored.
+	// The food cutout's verified model (menu-cutout-*) is kept: it is a public,
+	// pinned download, and refetching it would cost every member 4.6 MB.
+	const keep = (key) => key === CACHE || key.startsWith('menu-cutout-');
 	event.waitUntil(
 		caches
 			.keys()
-			.then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+			.then((keys) => Promise.all(keys.filter((k) => !keep(k)).map((k) => caches.delete(k))))
 			.then(() => self.clients.claim())
 	);
 });
