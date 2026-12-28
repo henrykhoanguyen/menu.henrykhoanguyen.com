@@ -15,21 +15,41 @@
 	let email = $state(form?.email ?? '');
 	let password = $state('');
 	let busy = $state(false);
+	// A 500, a dropped connection or a response that isn't an action result.
+	let unexpected = $state<string | null>(null);
 
 	type Payload = Record<string, unknown> | undefined;
 
 	// Posts to the page's form action; before hydration the browser does the same.
 	const submitting: SubmitFunction<Payload, Payload> = () => {
 		busy = true;
-		return async ({ update }) => {
-			// Keep what was typed; a redirect navigates away anyway.
-			await update({ reset: false });
+		unexpected = null;
+		return async ({ result, update }) => {
+			if (result.type === 'redirect') {
+				// A full load rather than a client-side hop: a tab opened before a
+				// deploy may hold stale chunks or router state. Stay busy until it lands.
+				window.location.assign(result.location);
+				return;
+			}
+			if (result.type !== 'error') {
+				try {
+					// Keep what was typed when the server sends the form back.
+					await update({ reset: false });
+					busy = false;
+					return;
+				} catch {
+					// Fall through to the alert.
+				}
+			}
+			unexpected = setup
+				? "Couldn't set up the household right now. Try again."
+				: "Couldn't sign in right now. Try again.";
 			busy = false;
 		};
 	};
 
 	const setup = $derived(data.needsSetup);
-	const error = $derived(busy ? null : (form?.error ?? null));
+	const error = $derived(busy ? null : (unexpected ?? form?.error ?? null));
 </script>
 
 <AuthShell

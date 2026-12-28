@@ -2,7 +2,7 @@
 // Only static shell assets are cached. Pages are per-member (they render
 // behind a session) and /api/* is household data, so neither is ever stored:
 // nothing private is left behind on a shared device.
-const CACHE = 'menu-shell-v2';
+const CACHE = 'menu-shell-v3';
 const SHELL = [
 	'/manifest.webmanifest',
 	'/favicon.svg',
@@ -79,7 +79,9 @@ self.addEventListener('fetch', (event) => {
 	if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
 
 	if (request.mode === 'navigate') {
-		// Network only; never read or write the cache for pages.
+		// Network only; never read or write the cache for pages. The request is
+		// passed through untouched: Chromium rejects rebuilding a navigate-mode
+		// Request, and its manual redirect mode lets the browser follow 303s.
 		event.respondWith(fetch(request).catch(offlineResponse));
 		return;
 	}

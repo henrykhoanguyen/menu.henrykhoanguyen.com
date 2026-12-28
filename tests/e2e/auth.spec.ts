@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Route } from '@playwright/test';
 import { E2E_OWNER } from './fixtures';
 import { gotoReady, token } from './helpers';
 
@@ -36,6 +36,62 @@ test.describe('signed out', () => {
 		await page.getByRole('button', { name: 'Sign in' }).click();
 		await expect(page).toHaveURL('/');
 		await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
+	});
+
+	test('signing in under an active service worker loads the menu with a full navigation', async ({
+		page
+	}) => {
+		await gotoReady(page, '/login');
+		// The worker claims the page once it activates.
+		await page.waitForFunction(() => navigator.serviceWorker?.controller !== null);
+		await page.evaluate(() => {
+			(window as Window & { staleTab?: boolean }).staleTab = true;
+		});
+
+		await page.getByLabel('Email or username').fill(E2E_OWNER.email);
+		await page.getByLabel('Password').fill(E2E_OWNER.password);
+		const document = page.waitForResponse(
+			(res) => res.request().resourceType() === 'document' && new URL(res.url()).pathname === '/'
+		);
+		await page.getByRole('button', { name: 'Sign in' }).click();
+		expect((await document).headers()['cache-control']).toBe('private, no-store');
+		await expect(page).toHaveURL('/');
+		await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
+		// A fresh document, not a client-side hop on the old page's state.
+		expect(
+			await page.evaluate(() => (window as Window & { staleTab?: boolean }).staleTab)
+		).toBeUndefined();
+	});
+
+	test.describe('when the sign-in request fails', () => {
+		// Routing can't see requests a service worker touches; keep it out of the way.
+		test.use({ serviceWorkers: 'block' });
+
+		const faults: [string, (route: Route) => Promise<void>][] = [
+			['a server error', (route) => route.fulfill({ status: 500, body: 'Internal Error' })],
+			['a dropped connection', (route) => route.abort('failed')]
+		];
+		for (const [label, fault] of faults) {
+			test(`${label} shows an alert instead of leaving the form silent`, async ({ page }) => {
+				await gotoReady(page, '/login');
+				await page.route('**/login', (route) =>
+					route.request().method() === 'POST' ? fault(route) : route.fallback()
+				);
+				await page.getByLabel('Email or username').fill(E2E_OWNER.email);
+				await page.getByLabel('Password').fill(E2E_OWNER.password);
+				await page.getByRole('button', { name: 'Sign in' }).click();
+				await expect(page.getByRole('alert')).toContainText("Couldn't sign in right now");
+				await expect(page).toHaveURL('/login');
+				await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+				await expect(page.getByLabel('Email or username')).toHaveValue(E2E_OWNER.email);
+
+				// Once the server is back, the next try clears the alert and signs in.
+				await page.unroute('**/login');
+				await page.getByRole('button', { name: 'Sign in' }).click();
+				await expect(page).toHaveURL('/');
+				await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
+			});
+		}
 	});
 
 	test.describe('without JavaScript', () => {
