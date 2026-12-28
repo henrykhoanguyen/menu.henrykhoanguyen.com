@@ -23,6 +23,7 @@ function entry(
 		plateStyle: dish ? 'linen-round' : null,
 		plateShape: dish ? 'round' : null,
 		coverUrl: null,
+		coverIsCutout: false,
 		photoCount
 	};
 }

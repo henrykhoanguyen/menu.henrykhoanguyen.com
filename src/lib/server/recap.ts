@@ -24,6 +24,7 @@ type RecapRow = {
 	d_plate_style: string | null;
 	d_plate_shape: string | null;
 	d_cover_photo_id: string | null;
+	d_cover_is_cutout: number | null;
 	photo_count: number;
 };
 
@@ -34,6 +35,7 @@ export async function getRecap(db: D1Database, householdId: string, year: number
 				`SELECT m.meal_date, m.slot,
 					d.id AS d_id, d.name AS d_name, d.label AS d_label, d.plate_style AS d_plate_style,
 					d.plate_shape AS d_plate_shape, d.cover_photo_id AS d_cover_photo_id,
+					(SELECT p.is_cutout FROM photos p WHERE p.id = d.cover_photo_id) AS d_cover_is_cutout,
 					(SELECT count(*) FROM photos p
 					 WHERE p.meal_log_id = m.id AND p.household_id = m.household_id AND p.kind = 'meal') AS photo_count
 				 FROM meal_logs m
@@ -58,6 +60,7 @@ export async function getRecap(db: D1Database, householdId: string, year: number
 		plateStyle: row.d_plate_style,
 		plateShape: row.d_plate_shape,
 		coverUrl: row.d_cover_photo_id ? photoUrl(row.d_cover_photo_id) : null,
+		coverIsCutout: Boolean(row.d_cover_is_cutout),
 		photoCount: Number(row.photo_count) || 0
 	}));
 	const available = years.results.map((row) => Number(row.year)).filter(isRecapYear);

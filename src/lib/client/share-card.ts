@@ -38,6 +38,7 @@ export type ShareDish = {
 	plateStyle: string;
 	plateShape: string;
 	coverUrl: string | null;
+	coverIsCutout?: boolean;
 	cookCount: number;
 	lastCookedDate: string | null;
 	tags: string[];
@@ -356,6 +357,7 @@ export type ShareMenuDish = {
 	plateStyle: string;
 	plateShape: string;
 	coverUrl: string | null;
+	coverIsCutout?: boolean;
 	cookCount: number;
 	lastCookedDate: string | null;
 };

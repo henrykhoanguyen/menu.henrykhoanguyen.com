@@ -227,6 +227,44 @@ describe('GET /api/meals (range)', () => {
 		expect(withPhotos.photos[0].url).toBe(`/api/photos/${withPhotos.photos[0].id}`);
 	});
 
+	it('says whether each dish cover is a cutout', async () => {
+		const cover = async (dishId: string, isCutout?: string) => {
+			const form = new FormData();
+			form.set('file', new File([WEBP], 'photo', { type: 'image/webp' }));
+			form.set('kind', 'dish_cover');
+			form.set('dishId', dishId);
+			if (isCutout !== undefined) form.set('isCutout', isCutout);
+			const res = await call(photosRoute.POST, '/api/photos', { method: 'POST', form });
+			expect(res.status).toBe(201);
+		};
+		const cutout = await newDish({ name: 'Bao' });
+		const photo = await newDish({ name: 'Curry' });
+		const bare = await newDish({ name: 'Pho' });
+		await cover(cutout, 'true');
+		await cover(photo);
+		for (const [slot, dishId] of [
+			['breakfast', cutout],
+			['lunch', photo],
+			['dinner', bare]
+		]) {
+			await logMeal({ mealDate: '2026-12-05', slot, dishId });
+		}
+
+		const res = await getMeals('from=2026-12-01&to=2026-12-31');
+		const dishes = res.body.meals.map((m: { dish: { name: string; coverIsCutout: boolean } }) => [
+			m.dish.name,
+			m.dish.coverIsCutout
+		]);
+		expect(dishes).toEqual([
+			['Bao', true],
+			['Curry', false],
+			['Pho', false]
+		]);
+		const timeline = await getMeals('mode=timeline&before=2027-01-01');
+		expect(timeline.body.meals[0].dish).toMatchObject({ name: 'Pho', coverIsCutout: false });
+		expect(timeline.body.meals[2].dish).toMatchObject({ name: 'Bao', coverIsCutout: true });
+	});
+
 	it('filters by dish', async () => {
 		const pho = await newDish({ name: 'Pho' });
 		const curry = await newDish({ name: 'Curry' });
