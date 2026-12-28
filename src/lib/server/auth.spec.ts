@@ -813,6 +813,58 @@ describe('auth hook', () => {
 	});
 });
 
+describe('page caching', () => {
+	const html = () =>
+		new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+	const run = async (path: string, resolve: () => Response, init: TestEventInit = {}) =>
+		handle({ event: createEvent(path, { db, ...init }), resolve });
+
+	it('marks HTML pages private, no-store', async () => {
+		const { cookies } = await setupOwner();
+		for (const res of [await run('/login', html), await run('/', html, { cookies })]) {
+			expect(res.headers.get('cache-control')).toBe('private, no-store');
+		}
+		expect((await run('/', html, { db: null })).headers.get('cache-control')).toBe(
+			'private, no-store'
+		);
+	});
+
+	it('marks redirects private, no-store, e.g. the no-JS sign-in hop to /', async () => {
+		const res = await run(
+			'/login',
+			() => new Response(null, { status: 303, headers: { location: '/' } }),
+			{
+				method: 'POST'
+			}
+		);
+		expect(res.status).toBe(303);
+		expect(res.headers.get('cache-control')).toBe('private, no-store');
+	});
+
+	it('copies immutable headers rather than failing', async () => {
+		const frozen = () => {
+			const res = Response.redirect('http://localhost/', 303);
+			expect(() => res.headers.set('x-probe', '1')).toThrow();
+			return res;
+		};
+		const res = await run('/login', frozen);
+		expect(res.status).toBe(303);
+		expect(res.headers.get('location')).toBe('http://localhost/');
+		expect(res.headers.get('cache-control')).toBe('private, no-store');
+	});
+
+	it('leaves an explicit policy, non-HTML responses and the API alone', async () => {
+		const cached = () =>
+			new Response('<!doctype html>', {
+				headers: { 'content-type': 'text/html', 'cache-control': 'public, max-age=60' }
+			});
+		expect((await run('/login', cached)).headers.get('cache-control')).toBe('public, max-age=60');
+		const asset = () => new Response('{}', { headers: { 'content-type': 'application/json' } });
+		expect((await run('/manifest.webmanifest', asset)).headers.get('cache-control')).toBeNull();
+		expect((await run('/api/auth/status', html)).headers.get('cache-control')).toBeNull();
+	});
+});
+
 describe('household sync', () => {
 	it('bumps atomically and returns the new version', async () => {
 		const { user } = await setupOwner();
