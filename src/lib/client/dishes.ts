@@ -111,6 +111,8 @@ export type PhotoTarget = {
 	kind: 'dish_cover' | 'dish_step';
 	dishId: string;
 	sortOrder?: number;
+	/** The photo is a transparent food cutout, served on top of the plate. */
+	isCutout?: boolean;
 };
 
 /** POST /api/photos with an already prepared photo. */
@@ -122,6 +124,7 @@ export async function uploadPhoto(
 	form.set('kind', target.kind);
 	form.set('dishId', target.dishId);
 	if (target.sortOrder !== undefined) form.set('sortOrder', String(target.sortOrder));
+	if (target.isCutout) form.set('isCutout', '1');
 	if (photo.width) form.set('width', String(photo.width));
 	if (photo.height) form.set('height', String(photo.height));
 	const ext =

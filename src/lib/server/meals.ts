@@ -34,6 +34,7 @@ export type DishSummary = {
 	plateStyle: string;
 	plateShape: string;
 	coverUrl: string | null;
+	coverIsCutout: boolean;
 };
 
 /** A dish in the meal sheet's picker. */
@@ -88,6 +89,7 @@ type MealRow = {
 	d_plate_style: string | null;
 	d_plate_shape: string | null;
 	d_cover_photo_id: string | null;
+	d_cover_is_cutout: number | null;
 };
 
 const SLOT_RANK = `CASE m.slot ${MEAL_SLOTS.map((slot, i) => `WHEN '${slot}' THEN ${i}`).join(' ')} END`;
@@ -97,7 +99,8 @@ const MEAL_SELECT = `
 	SELECT m.id, m.meal_date, m.slot, m.dish_id, m.note, m.created_by, m.created_at, m.updated_at,
 		${SLOT_RANK} AS slot_rank,
 		d.id AS d_id, d.name AS d_name, d.label AS d_label, d.plate_style AS d_plate_style,
-		d.plate_shape AS d_plate_shape, d.cover_photo_id AS d_cover_photo_id
+		d.plate_shape AS d_plate_shape, d.cover_photo_id AS d_cover_photo_id,
+		(SELECT p.is_cutout FROM photos p WHERE p.id = d.cover_photo_id) AS d_cover_is_cutout
 	FROM meal_logs m
 	LEFT JOIN dishes d ON d.id = m.dish_id AND d.household_id = m.household_id`;
 
@@ -110,7 +113,8 @@ function toDishSummary(row: MealRow): DishSummary | null {
 		label: row.d_label,
 		plateStyle: plate.id,
 		plateShape: isValidPlateShape(row.d_plate_shape) ? row.d_plate_shape : plate.shape,
-		coverUrl: row.d_cover_photo_id ? photoUrl(row.d_cover_photo_id) : null
+		coverUrl: row.d_cover_photo_id ? photoUrl(row.d_cover_photo_id) : null,
+		coverIsCutout: Boolean(row.d_cover_is_cutout)
 	};
 }
 

@@ -168,6 +168,53 @@ describe('POST /api/photos', () => {
 		expect(dish.photos.map((p: { id: string }) => p.id)).toEqual([photo.id]);
 	});
 
+	it('stores whether a photo is a cutout, defaulting to not', async () => {
+		const plain = await upload(form({ kind: 'dish_step', dishId }));
+		expect(plain.status, JSON.stringify(plain.body)).toBe(201);
+		expect(plain.body.isCutout).toBe(false);
+		for (const value of ['1', 'true', ' TRUE ']) {
+			const res = await upload(form({ kind: 'dish_cover', dishId, isCutout: value }, PNG));
+			expect(res.status, value).toBe(201);
+			expect(res.body.isCutout, value).toBe(true);
+		}
+		for (const value of ['', '0', 'false', 'False']) {
+			const res = await upload(form({ kind: 'dish_cover', dishId, isCutout: value }));
+			expect(res.status, value).toBe(201);
+			expect(res.body.isCutout, value).toBe(false);
+		}
+		const stored = db.sqlite
+			.prepare('SELECT is_cutout FROM photos WHERE id = ?')
+			.get(plain.body.id) as { is_cutout: number };
+		expect(stored.is_cutout).toBe(0);
+	});
+
+	it('rejects a cutout flag that is not true or false', async () => {
+		const res = await upload(form({ kind: 'dish_step', dishId, isCutout: 'yes' }));
+		expect(res.status).toBe(400);
+		expect(r2.objects.size).toBe(0);
+	});
+
+	it('says whether the dish cover is a cutout', async () => {
+		const listed = async () =>
+			(await call(dishesRoute.GET, '/api/dishes')).body.dishes.find(
+				(d: { id: string }) => d.id === dishId
+			);
+		expect(await dishDetail()).toMatchObject({ coverUrl: null, coverIsCutout: false });
+		expect(await listed()).toMatchObject({ coverIsCutout: false });
+
+		const cutout = await upload(form({ kind: 'dish_cover', dishId, isCutout: '1' }, PNG));
+		expect(cutout.status).toBe(201);
+		const detail = await dishDetail();
+		expect(detail).toMatchObject({ coverPhotoId: cutout.body.id, coverIsCutout: true });
+		expect(detail.photos[0]).toMatchObject({ id: cutout.body.id, isCutout: true });
+		expect(await listed()).toMatchObject({ coverIsCutout: true });
+
+		const plain = await upload(form({ kind: 'dish_cover', dishId }));
+		expect(plain.status).toBe(201);
+		expect(await dishDetail()).toMatchObject({ coverPhotoId: plain.body.id, coverIsCutout: false });
+		expect(await listed()).toMatchObject({ coverIsCutout: false });
+	});
+
 	it('uses magic bytes, not the declared type', async () => {
 		const jpegAsWebp = await upload(form({ kind: 'dish_step', dishId }, JPEG, 'image/webp'));
 		expect(jpegAsWebp.status).toBe(201);

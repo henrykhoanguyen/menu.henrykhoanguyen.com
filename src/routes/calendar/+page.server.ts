@@ -85,6 +85,7 @@ export const load: PageServerLoad = async ({ platform, locals, url }) => {
 			plateStyle: dish.plateStyle,
 			plateShape: dish.plateShape,
 			coverUrl: dish.coverUrl,
+			coverIsCutout: dish.coverIsCutout,
 			cookCount: dish.cookCount
 		})),
 		timeline

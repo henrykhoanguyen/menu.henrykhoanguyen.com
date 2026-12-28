@@ -36,6 +36,8 @@ export type Photo = {
 	byteSize: number;
 	width: number | null;
 	height: number | null;
+	/** A background-removed food photo, drawn over the plate rather than clipped to it. */
+	isCutout: boolean;
 	createdAt: string;
 	url: string;
 };
@@ -53,6 +55,7 @@ export type Dish = {
 	tags: string[];
 	coverPhotoId: string | null;
 	coverUrl: string | null;
+	coverIsCutout: boolean;
 	stepPhotoCount: number;
 	cookCount: number;
 	lastCookedDate: string | null;
@@ -78,6 +81,7 @@ type DishRow = {
 	steps: string;
 	links: string;
 	cover_photo_id: string | null;
+	cover_is_cutout: number | null;
 	created_by: string | null;
 	created_at: string;
 	updated_at: string;
@@ -96,11 +100,12 @@ export type PhotoRow = {
 	byte_size: number;
 	width: number | null;
 	height: number | null;
+	is_cutout: number;
 	created_at: string;
 };
 
 export const PHOTO_COLUMNS =
-	'id, kind, dish_id, meal_log_id, sort_order, mime_type, byte_size, width, height, created_at';
+	'id, kind, dish_id, meal_log_id, sort_order, mime_type, byte_size, width, height, is_cutout, created_at';
 
 export const toPhoto = (row: PhotoRow): Photo => ({
 	id: row.id,
@@ -112,6 +117,7 @@ export const toPhoto = (row: PhotoRow): Photo => ({
 	byteSize: row.byte_size,
 	width: row.width,
 	height: row.height,
+	isCutout: Boolean(row.is_cutout),
 	createdAt: row.created_at,
 	url: photoUrl(row.id)
 });
@@ -140,6 +146,7 @@ function toDish(row: DishRow, tags: string[]): Dish {
 		tags,
 		coverPhotoId: row.cover_photo_id,
 		coverUrl: row.cover_photo_id ? photoUrl(row.cover_photo_id) : null,
+		coverIsCutout: Boolean(row.cover_is_cutout),
 		stepPhotoCount: row.step_photo_count,
 		cookCount: row.cook_count,
 		lastCookedDate: row.last_cooked_date,
@@ -152,6 +159,7 @@ function toDish(row: DishRow, tags: string[]): Dish {
 const DISH_SELECT = `
 	SELECT d.id, d.name, d.label, d.plate_style, d.plate_shape, d.notes, d.source_url,
 		d.steps, d.links, d.cover_photo_id, d.created_by, d.created_at, d.updated_at,
+		(SELECT p.is_cutout FROM photos p WHERE p.id = d.cover_photo_id) AS cover_is_cutout,
 		(SELECT count(*) FROM photos p WHERE p.dish_id = d.id AND p.kind = 'dish_step') AS step_photo_count,
 		(SELECT count(m.id) FROM meal_logs m WHERE m.dish_id = d.id AND m.household_id = d.household_id) AS cook_count,
 		(SELECT max(m.meal_date) FROM meal_logs m WHERE m.dish_id = d.id AND m.household_id = d.household_id) AS last_cooked_date

@@ -13,6 +13,7 @@ export type RecapEntry = {
 	plateStyle: string | null;
 	plateShape: string | null;
 	coverUrl: string | null;
+	coverIsCutout: boolean;
 	photoCount: number;
 };
 
@@ -23,6 +24,7 @@ export type RecapDish = {
 	plateStyle: string | null;
 	plateShape: string | null;
 	coverUrl: string | null;
+	coverIsCutout: boolean;
 	count: number;
 };
 
@@ -118,6 +120,7 @@ export function computeRecap(
 					plateStyle: entry.plateStyle,
 					plateShape: entry.plateShape,
 					coverUrl: entry.coverUrl,
+					coverIsCutout: entry.coverIsCutout,
 					count: 1
 				});
 			}

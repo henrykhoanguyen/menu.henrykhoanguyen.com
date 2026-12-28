@@ -16,6 +16,7 @@
 		plateStyle={dish.plateStyle}
 		plateShape={dish.plateShape}
 		photoUrl={dish.coverUrl}
+		isCutout={dish.coverIsCutout}
 		class="transition-transform duration-200 ease-settle group-hover:-translate-y-0.5 group-active:scale-[0.97]"
 	/>
 	<span class="mt-2 line-clamp-2 font-display text-lg leading-snug text-ink">{dish.name}</span>

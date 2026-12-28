@@ -54,6 +54,8 @@ export type UploadInput = {
 	sortOrder: number | null;
 	width: number | null;
 	height: number | null;
+	/** A background-removed food photo (see migrations/0003_photo_cutout.sql). */
+	isCutout: boolean;
 };
 
 function optionalInt(
@@ -65,6 +67,15 @@ function optionalInt(
 	const n = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number(value) : NaN;
 	if (!Number.isSafeInteger(n) || n > max) return fail(400, `${what} must be a whole number.`);
 	return ok(n);
+}
+
+/** '1'/'true' (any case) is true; absent, empty, '0' and 'false' are false. */
+function optionalFlag(value: FormDataEntryValue | null, what: string): Result<boolean> {
+	if (value === null) return ok(false);
+	const text = typeof value === 'string' ? value.trim().toLowerCase() : null;
+	if (text === '' || text === '0' || text === 'false') return ok(false);
+	if (text === '1' || text === 'true') return ok(true);
+	return fail(400, `${what} must be true or false.`);
 }
 
 /** Reads and validates a multipart upload request. */
@@ -103,6 +114,8 @@ export async function parseUpload(request: Request): Promise<Result<UploadInput>
 	if (!width.ok) return width;
 	const height = optionalInt(form.get('height'), 20000, 'Height');
 	if (!height.ok) return height;
+	const isCutout = optionalFlag(form.get('isCutout'), 'Cutout');
+	if (!isCutout.ok) return isCutout;
 
 	const file = form.get('file');
 	if (!(file instanceof Blob) || file.size === 0) return fail(400, 'Choose a photo to upload.');
@@ -116,7 +129,8 @@ export async function parseUpload(request: Request): Promise<Result<UploadInput>
 		mealLogId,
 		sortOrder: sortOrder.value,
 		width: width.value || null,
-		height: height.value || null
+		height: height.value || null,
+		isCutout: isCutout.value
 	});
 }
 
@@ -212,8 +226,8 @@ export async function savePhoto(
 	const insert = db
 		.prepare(
 			`INSERT INTO photos (id, household_id, dish_id, meal_log_id, r2_key, kind, sort_order,
-				mime_type, byte_size, width, height, created_by, created_at)
-			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+				mime_type, byte_size, width, height, is_cutout, created_by, created_at)
+			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
 			 ${cap ? `WHERE (SELECT ${cap.count}) < ?` : ''}`
 		)
 		.bind(
@@ -228,6 +242,7 @@ export async function savePhoto(
 			input.bytes.byteLength,
 			input.width,
 			input.height,
+			input.isCutout ? 1 : 0,
 			user.id,
 			now,
 			...(cap ? [cap.targetId, cap.max] : [])

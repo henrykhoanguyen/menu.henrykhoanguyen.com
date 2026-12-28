@@ -346,6 +346,7 @@
 								plateStyle={dish.plateStyle}
 								plateShape={dish.plateShape}
 								photoUrl={dish.coverUrl}
+								isCutout={dish.coverIsCutout}
 								size="2.25rem"
 								class="shrink-0"
 							/>

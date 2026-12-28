@@ -112,6 +112,7 @@ describe('GET /api/recap', () => {
 			plateStyle: 'sage-coupe',
 			plateShape: 'coupe',
 			coverUrl: null,
+			coverIsCutout: false,
 			count: 2
 		});
 		expect(JSON.stringify(res.body)).not.toContain('Secret stew');
@@ -164,6 +165,39 @@ describe('GET /api/recap', () => {
 		expect(parseRecapYear('2000', now)).toEqual({ ok: true, value: 2000 });
 		expect(parseRecapYear('2100', now)).toEqual({ ok: true, value: 2100 });
 		expect(parseRecapYear('3000', now).ok).toBe(false);
+	});
+});
+
+describe('recap covers', () => {
+	function setCover(householdId: string, dishId: string, isCutout: number) {
+		const id = crypto.randomUUID();
+		db.sqlite
+			.prepare(
+				`INSERT INTO photos (id, household_id, dish_id, r2_key, kind, sort_order, mime_type, byte_size, is_cutout)
+				 VALUES (?, ?, ?, ?, 'dish_cover', 0, 'image/png', 10, ?)`
+			)
+			.run(id, householdId, dishId, `k/${id}`, isCutout);
+		db.sqlite.prepare('UPDATE dishes SET cover_photo_id = ? WHERE id = ?').run(id, dishId);
+		return id;
+	}
+
+	it('says whether each top dish cover is a cutout', async () => {
+		const cutout = addDish(me.user.householdId, 'Bao');
+		const photo = addDish(me.user.householdId, 'Curry');
+		const bare = addDish(me.user.householdId, 'Pho');
+		const cutoutCover = setCover(me.user.householdId, cutout, 1);
+		setCover(me.user.householdId, photo, 0);
+		for (const dish of [cutout, photo, bare]) addMeal(me.user.householdId, '2026-03-01', dish);
+
+		const res = await call(recapRoute.GET, '/api/recap?year=2026');
+		expect(res.status).toBe(200);
+		const byName = Object.fromEntries(res.body.topDishes.map((d: { name: string }) => [d.name, d]));
+		expect(byName.Bao).toMatchObject({
+			coverUrl: `/api/photos/${cutoutCover}`,
+			coverIsCutout: true
+		});
+		expect(byName.Curry.coverIsCutout).toBe(false);
+		expect(byName.Pho).toMatchObject({ coverUrl: null, coverIsCutout: false });
 	});
 });
 

@@ -83,6 +83,25 @@ describe('migrations', () => {
 		expect(columns).toEqual(expect.arrayContaining(['steps', 'links', 'notes', 'source_url']));
 	});
 
+	it('adds is_cutout to photos, defaulting to 0 and refusing other values', () => {
+		expect(migrationFiles()).toContain('0003_photo_cutout.sql');
+		db.sqlite
+			.prepare(`INSERT INTO dishes (id, household_id, name) VALUES ('d1', ?, 'Soup')`)
+			.run(me.user.householdId);
+		const insert = (id: string, isCutout?: number) =>
+			db.sqlite
+				.prepare(
+					`INSERT INTO photos (id, household_id, dish_id, r2_key, kind, sort_order, mime_type, byte_size${isCutout === undefined ? '' : ', is_cutout'})
+					 VALUES (?, ?, 'd1', ?, 'dish_step', 0, 'image/png', 10${isCutout === undefined ? '' : ', ?'})`
+				)
+				.run(id, me.user.householdId, `k/${id}`, ...(isCutout === undefined ? [] : [isCutout]));
+		insert('p1');
+		expect(db.sqlite.prepare(`SELECT is_cutout FROM photos WHERE id = 'p1'`).get()).toEqual({
+			is_cutout: 0
+		});
+		expect(() => insert('p2', 2)).toThrow();
+	});
+
 	it('defaults steps and links to empty JSON arrays', () => {
 		db.sqlite
 			.prepare(`INSERT INTO dishes (id, household_id, name) VALUES ('d1', ?, 'Soup')`)

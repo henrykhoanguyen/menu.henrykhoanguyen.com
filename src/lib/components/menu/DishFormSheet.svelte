@@ -47,7 +47,10 @@
 	type StepItem = { id: number; text: string };
 	type LinkItem = { id: number; label: string; url: string; error: string | null };
 	type Pending = { id: number; photo: PreparedPhoto; previewUrl: string };
-	type Cover = { kind: 'saved'; id: string; url: string } | { kind: 'pending'; item: Pending };
+	// isCutout: the cover is transparent food, served on top of the plate.
+	type Cover =
+		| { kind: 'saved'; id: string; url: string; isCutout: boolean }
+		| { kind: 'pending'; item: Pending; isCutout: boolean };
 
 	const initial = untrack(() => dish);
 	let nextId = 0;
@@ -81,7 +84,12 @@
 	let savedCoverId = $state<string | null>(initial?.coverPhotoId ?? null);
 	let cover = $state<Cover | null>(
 		initial?.coverPhotoId && initial.coverUrl
-			? { kind: 'saved', id: initial.coverPhotoId, url: initial.coverUrl }
+			? {
+					kind: 'saved',
+					id: initial.coverPhotoId,
+					url: initial.coverUrl,
+					isCutout: initial.coverIsCutout ?? false
+				}
 			: null
 	);
 	let savedSteps = $state<Photo[]>(initial?.photos.filter((p) => p.kind === 'dish_step') ?? []);
@@ -105,6 +113,7 @@
 	const coverUrl = $derived(
 		cover?.kind === 'saved' ? cover.url : cover?.kind === 'pending' ? cover.item.previewUrl : null
 	);
+	const coverIsCutout = $derived(cover?.isCutout ?? false);
 	const keptSteps = $derived(savedSteps.filter((p) => !removedIds.includes(p.id)));
 	const stepPhotoCount = $derived(keptSteps.length + pendingSteps.length);
 	const quickLabels = $derived(labels.slice(0, 8).map((l) => l.label));
@@ -203,7 +212,10 @@
 		if (cover?.kind !== 'saved') return;
 		fetchingCover = true;
 		try {
-			cropping = { file: await fetchPhoto(cover.url) };
+			// The original behind a saved cutout is gone; reopen on the cutout itself
+			// so it stays on top of the plate instead of being clipped to the well.
+			const file = await fetchPhoto(cover.url);
+			cropping = cover.isCutout ? { file, cutout: file } : { file };
 		} catch (err) {
 			photoError = (err as Error).message;
 		} finally {
@@ -217,7 +229,11 @@
 		try {
 			const photo = await prepareCroppedPhoto(cutout ?? file, crop, { preserveAlpha: !!cutout });
 			if (cover?.kind === 'pending') release(cover.item.previewUrl);
-			cover = { kind: 'pending', item: { id: uid(), photo, previewUrl: preview(photo.blob) } };
+			cover = {
+				kind: 'pending',
+				item: { id: uid(), photo, previewUrl: preview(photo.blob) },
+				isCutout: !!cutout
+			};
 			coverSource = { file, crop, cutout };
 		} catch (err) {
 			photoError = (err as Error).message;
@@ -301,10 +317,19 @@
 
 		if (cover?.kind === 'pending') {
 			const item = cover.item;
-			const result = await uploadPhoto(item.photo, { kind: 'dish_cover', dishId: id });
+			const result = await uploadPhoto(item.photo, {
+				kind: 'dish_cover',
+				dishId: id,
+				isCutout: cover.isCutout
+			});
 			if (result.ok) {
 				release(item.previewUrl);
-				cover = { kind: 'saved', id: result.data.id, url: result.data.url };
+				cover = {
+					kind: 'saved',
+					id: result.data.id,
+					url: result.data.url,
+					isCutout: result.data.isCutout
+				};
 				savedCoverId = result.data.id;
 			} else failure ??= result.error;
 		} else if (!cover && savedCoverId) {
@@ -401,7 +426,14 @@
 
 		<!-- Live plate: the dish as it will appear on the menu. -->
 		<div class="flex items-center gap-4">
-			<DishPlate {name} {plateStyle} {plateShape} photoUrl={coverUrl} class="max-w-32 shrink-0" />
+			<DishPlate
+				{name}
+				{plateStyle}
+				{plateShape}
+				photoUrl={coverUrl}
+				isCutout={coverIsCutout}
+				class="max-w-32 shrink-0"
+			/>
 			<div class="grid min-w-0 gap-2">
 				<p class="text-sm font-medium text-ink">Cover photo</p>
 				<div class="flex flex-wrap gap-2">
@@ -500,7 +532,7 @@
 			</div>
 		</div>
 
-		<PlatePicker bind:plateStyle bind:plateShape photoUrl={coverUrl} />
+		<PlatePicker bind:plateStyle bind:plateShape photoUrl={coverUrl} isCutout={coverIsCutout} />
 
 		<div class="grid gap-2">
 			<div class="flex items-baseline justify-between">

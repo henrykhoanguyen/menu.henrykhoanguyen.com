@@ -157,6 +157,10 @@ test('edits a dish and uploads a real cover photo', async ({ page }) => {
 	expect(saved.name).toBe(renamed);
 	expect(saved.coverUrl).toMatch(/^\/api\/photos\//);
 	await expect(cover.locator('image[data-dish-photo]')).toHaveAttribute('href', saved.coverUrl);
+	// A full photo is no cutout: it stays clipped inside the plate's well.
+	expect(saved.coverIsCutout).toBe(false);
+	await expect(cover.locator('g[clip-path] image[data-dish-photo]')).toBeAttached();
+	await expect(cover.locator('image[data-dish-photo][data-cutout]')).toHaveCount(0);
 	const photo = await page.request.get(saved.coverUrl);
 	expect(photo.status()).toBe(200);
 	expect(photo.headers()['content-type']).toMatch(/^image\/(webp|jpeg)$/);
@@ -333,6 +337,9 @@ test('cuts the food out onto the plate, toggles back, and saves it transparent',
 	await expect(crop.locator('image[data-crop-photo]')).toBeAttached();
 	await expect(fullPhoto).toHaveAttribute('aria-pressed', 'true');
 	await expect(zoom).toHaveValue('1');
+	// A full photo is framed in the well, clipped to it and outlined.
+	await expect(crop.locator('g[clip-path] image[data-crop-photo]')).toBeAttached();
+	await expect(crop.locator('[data-well-outline]')).toBeAttached();
 
 	// The cutout sits on the live plate, framed on the food.
 	await cutOut.click();
@@ -340,8 +347,11 @@ test('cuts the food out onto the plate, toggles back, and saves it transparent',
 	await expect(stage).toHaveAttribute('data-mode', 'cutout');
 	await expect(crop.locator('image[data-crop-photo][data-cutout]')).toBeAttached();
 	await expect(crop.locator('svg[data-plate]')).toHaveAttribute('data-plate', 'sage-coupe');
-	await expect(crop.getByText('The food sits right on the glaze.')).toBeVisible();
-	// A 240px disc in a 640px square, framed with padding: about 2.15x.
+	await expect(crop.getByText('The food sits on top of the plate.')).toBeVisible();
+	// The cutout lies over the whole plate: no well clip, no well outline.
+	await expect(crop.locator('g[clip-path] image[data-crop-photo]')).toHaveCount(0);
+	await expect(crop.locator('[data-well-outline]')).toHaveCount(0);
+	// A 240px disc in a 640px square, framed with padding: about 2.05x.
 	await expect.poll(async () => Number(await zoom.inputValue())).toBeGreaterThan(2);
 	const framed = await zoom.inputValue();
 
@@ -350,6 +360,8 @@ test('cuts the food out onto the plate, toggles back, and saves it transparent',
 	await expect(fullPhoto).toHaveAttribute('aria-pressed', 'true');
 	await expect(stage).toHaveAttribute('data-mode', 'full');
 	await expect(zoom).toHaveValue('1');
+	await expect(crop.locator('g[clip-path] image[data-crop-photo]')).toBeAttached();
+	await expect(crop.locator('[data-well-outline]')).toBeAttached();
 	await cutOut.click();
 	await expect(zoom).toHaveValue(framed);
 	expect(
@@ -385,10 +397,26 @@ test('cuts the food out onto the plate, toggles back, and saves it transparent',
 	expect(size.width).toBe(size.height);
 	expect(await cornerAndCentreAlpha(page, saved.coverUrl)).toEqual({ corner: 0, centre: 255 });
 
-	// On the plate, the food casts a soft contact shadow on the glaze.
+	// The food sits on top of the whole plate, unclipped, with a soft contact
+	// shadow on the glaze.
+	expect(saved.coverIsCutout).toBe(true);
 	const dishPhoto = plated.locator('image[data-dish-photo]');
 	await expect(dishPhoto).toHaveAttribute('href', saved.coverUrl);
+	await expect(dishPhoto).toHaveAttribute('data-cutout', '');
+	await expect(dishPhoto).toHaveAttribute('width', '100');
+	await expect(dishPhoto).toHaveAttribute('height', '100');
 	await expect(dishPhoto).toHaveAttribute('filter', /^url\(#.+-contact\)$/);
+	await expect(plated.locator('g[clip-path] image[data-dish-photo]')).toHaveCount(0);
+
+	await sheet.getByRole('button', { name: 'Edit dish' }).click();
+	// Re-framing the saved cutout reopens on it, still over the whole plate.
+	await form.getByRole('button', { name: 'Adjust crop' }).click();
+	await expect(stage).toHaveAttribute('data-mode', 'cutout');
+	await expect(cutOut).toHaveAttribute('aria-pressed', 'true');
+	await expect(crop.locator('g[clip-path] image[data-crop-photo]')).toHaveCount(0);
+	await expect(crop.locator('[data-well-outline]')).toHaveCount(0);
+	await crop.getByRole('button', { name: 'Cancel' }).click();
+	await expect(crop).toBeHidden();
 	expect(cdn).toEqual([]);
 });
 
