@@ -13,7 +13,6 @@ export default ts.config(
 			'.wrangler/',
 			'test-results/',
 			'playwright-report/',
-			'.claude/',
 			'.agents/'
 		]
 	},

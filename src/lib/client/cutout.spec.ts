@@ -1,20 +1,36 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	ALPHA_THRESHOLD,
 	CUTOUT_PADDING,
 	CutoutError,
 	alphaBoundingBox,
-	createLazySegmenter,
 	cutOutFood,
 	cutoutErrorMessage,
 	frameSubject,
-	modelProgress,
+	maskInWorker,
+	segmentWithModel,
 	setSegmenter,
 	toCutoutError,
 	type AlphaBox,
 	type CutoutProgress,
+	type MaskWorker,
 	type Segmenter
 } from './cutout';
+import {
+	MODEL_EDGE,
+	MODEL_SHA256,
+	MODEL_URL,
+	ORT_VERSION,
+	ORT_WASM_PATHS,
+	normalizeMask,
+	readWithProgress,
+	sha256Hex,
+	toTensorData,
+	verifyModel,
+	type WorkerReply,
+	type WorkerRequest
+} from './cutout-model';
 import { computeCropRect } from './image';
 
 /** RGBA pixels, clear except for `boxes` painted at `alpha`. */
@@ -150,45 +166,180 @@ describe('toCutoutError', () => {
 	});
 });
 
-describe('createLazySegmenter', () => {
-	const blob = new Blob(['x']);
-
-	it('loads the model once and reuses it', async () => {
-		const remove = vi.fn(async (b: Blob) => b);
-		const load = vi.fn(async () => remove);
-		const segment = createLazySegmenter(load);
-		const stages: CutoutProgress[] = [];
-		await segment(blob, (p) => stages.push(p));
-		await segment(blob);
-		expect(load).toHaveBeenCalledTimes(1);
-		expect(remove).toHaveBeenCalledTimes(2);
-		expect(stages).toEqual([{ stage: 'loading' }, { stage: 'cutting' }]);
+describe('the pinned model', () => {
+	it('matches the installed ONNX runtime, whose WebAssembly comes from jsDelivr', () => {
+		const pkg = new URL('../../../node_modules/onnxruntime-web/package.json', import.meta.url);
+		const installed = JSON.parse(readFileSync(pkg, 'utf8')).version;
+		expect(ORT_VERSION).toBe(installed);
+		expect(ORT_WASM_PATHS).toBe(`https://cdn.jsdelivr.net/npm/onnxruntime-web@${installed}/dist/`);
 	});
 
-	it('forgets a failed load so the next try starts over', async () => {
-		const load = vi
-			.fn()
-			.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-			.mockResolvedValueOnce(async (b: Blob) => b);
-		const segment = createLazySegmenter(load);
-		await expect(segment(blob)).rejects.toThrow('Failed to fetch');
-		await expect(segment(blob)).resolves.toBe(blob);
-		expect(load).toHaveBeenCalledTimes(2);
+	it('is fetched from an immutable commit', () => {
+		expect(MODEL_URL).toMatch(/^https:\/\/huggingface\.co\/.+\/resolve\/[0-9a-f]{40}\//);
+		expect(MODEL_SHA256).toMatch(/^[0-9a-f]{64}$/);
 	});
 });
 
-describe('modelProgress', () => {
-	it('reports total download progress from 0 to 1', () => {
-		const seen: CutoutProgress[] = [];
-		const callback = modelProgress((p) => seen.push(p));
-		callback({ status: 'initiate' });
-		callback({ status: 'progress', progress: 80 });
-		callback({ status: 'progress_total', progress: 42 });
-		callback({ status: 'progress_total', progress: 140 });
-		expect(seen).toEqual([
-			{ stage: 'loading', progress: 0.42 },
-			{ stage: 'loading', progress: 1 }
+describe('sha256Hex and verifyModel', () => {
+	const abc = new TextEncoder().encode('abc');
+	const ABC_SHA256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+
+	it('hashes bytes as lowercase hex', async () => {
+		expect(await sha256Hex(abc)).toBe(ABC_SHA256);
+	});
+
+	it('accepts bytes with the expected digest', async () => {
+		await expect(verifyModel(abc, ABC_SHA256)).resolves.toBeUndefined();
+	});
+
+	it('rejects any other bytes, as a plain failure', async () => {
+		await expect(verifyModel(new TextEncoder().encode('abd'), ABC_SHA256)).rejects.toThrow(
+			/corrupted/
+		);
+		const err = await verifyModel(abc).catch((e) => e);
+		expect(err).toBeInstanceOf(Error);
+		expect(toCutoutError(err).reason).toBe('failed');
+	});
+});
+
+describe('readWithProgress', () => {
+	const chunked = (chunks: number[], headers: HeadersInit = {}) =>
+		new Response(
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					chunks.forEach((n, i) => controller.enqueue(new Uint8Array(n).fill(i + 1)));
+					controller.close();
+				}
+			}),
+			{ headers }
+		);
+
+	it('streams the body, reporting 0..1 against Content-Length', async () => {
+		const seen: number[] = [];
+		const bytes = await readWithProgress(chunked([25, 25, 50], { 'content-length': '100' }), (p) =>
+			seen.push(p)
+		);
+		expect(bytes.length).toBe(100);
+		expect([bytes[0], bytes[30], bytes[99]]).toEqual([1, 2, 3]);
+		expect(seen).toEqual([0, 0.25, 0.5, 1, 1]);
+	});
+
+	it('falls back to the expected size when the length is missing', async () => {
+		const seen: number[] = [];
+		await readWithProgress(chunked([10, 30]), (p) => seen.push(p), 40);
+		expect(seen).toEqual([0, 0.25, 1, 1]);
+	});
+
+	it('never reports past 1', async () => {
+		const seen: number[] = [];
+		await readWithProgress(chunked([60, 60], { 'content-length': '100' }), (p) => seen.push(p));
+		expect(Math.max(...seen)).toBe(1);
+	});
+});
+
+describe('toTensorData', () => {
+	it('splits RGBA into ImageNet-normalised channel planes', () => {
+		// A 2x2 photo: white, black, red, clear.
+		const rgba = [255, 255, 255, 255, 0, 0, 0, 255, 255, 0, 0, 255, 0, 0, 0, 0];
+		const data = toTensorData(rgba, 2);
+		expect(data).toBeInstanceOf(Float32Array);
+		expect(data.length).toBe(12);
+		const [r, g, b] = [data.subarray(0, 4), data.subarray(4, 8), data.subarray(8, 12)];
+		expect(r[0]).toBeCloseTo((1 - 0.485) / 0.229);
+		expect(g[0]).toBeCloseTo((1 - 0.456) / 0.224);
+		expect(b[0]).toBeCloseTo((1 - 0.406) / 0.225);
+		expect(r[1]).toBeCloseTo(-0.485 / 0.229);
+		expect([r[2], g[2]].map((v) => v > 0)).toEqual([true, false]);
+	});
+
+	it('makes a 1x3x320x320 tensor by default', () => {
+		expect(toTensorData(new Uint8ClampedArray(MODEL_EDGE * MODEL_EDGE * 4)).length).toBe(
+			3 * MODEL_EDGE * MODEL_EDGE
+		);
+	});
+});
+
+describe('normalizeMask', () => {
+	it('stretches the saliency to 0..255', () => {
+		expect(Array.from(normalizeMask([0.2, 0.4, 0.6]))).toEqual([0, 128, 255]);
+		expect(Array.from(normalizeMask([-3, 1]))).toEqual([0, 255]);
+	});
+
+	it('gives a clear mask when the model sees nothing to separate', () => {
+		expect(Array.from(normalizeMask([0.5, 0.5, 0.5]))).toEqual([0, 0, 0]);
+		expect(normalizeMask(new Float32Array(4))).toBeInstanceOf(Uint8ClampedArray);
+	});
+});
+
+/** A stand-in cutout worker that answers each request with `replies`. */
+class FakeWorker implements MaskWorker {
+	onmessage: MaskWorker['onmessage'] = null;
+	onerror: MaskWorker['onerror'] = null;
+	terminate = vi.fn();
+	sent: { message: WorkerRequest; transfer: Transferable[] }[] = [];
+	constructor(readonly replies: (WorkerReply | { crash: string })[]) {}
+	postMessage(message: WorkerRequest, transfer: Transferable[]) {
+		this.sent.push({ message, transfer });
+		queueMicrotask(() => {
+			for (const reply of this.replies) {
+				if ('crash' in reply) {
+					this.onerror?.({ message: reply.crash, preventDefault: () => {} } as ErrorEvent);
+				} else {
+					this.onmessage?.({ data: reply } as MessageEvent<WorkerReply>);
+				}
+			}
+		});
+	}
+}
+
+describe('maskInWorker', () => {
+	it('reports progress and the cut, returns the mask and terminates the worker', async () => {
+		const worker = new FakeWorker([
+			{ type: 'progress', progress: 0 },
+			{ type: 'progress', progress: 0.5 },
+			{ type: 'cutting' },
+			{ type: 'mask', mask: new Uint8ClampedArray([0, 128, 255]).buffer }
 		]);
+		const seen: CutoutProgress[] = [];
+		const rgba = new ArrayBuffer(16);
+		const result = await maskInWorker(
+			rgba,
+			(p) => seen.push(p),
+			() => worker
+		);
+		expect(Array.from(result)).toEqual([0, 128, 255]);
+		expect(seen).toEqual([
+			{ stage: 'loading', progress: 0 },
+			{ stage: 'loading', progress: 0.5 },
+			{ stage: 'cutting' }
+		]);
+		expect(worker.sent).toEqual([{ message: { rgba }, transfer: [rgba] }]);
+		expect(worker.terminate).toHaveBeenCalledOnce();
+	});
+
+	it('rejects with the worker’s error, and still terminates it', async () => {
+		const worker = new FakeWorker([{ type: 'error', message: 'Failed to fetch' }]);
+		const err = await maskInWorker(new ArrayBuffer(4), undefined, () => worker).catch((e) => e);
+		expect(err.message).toBe('Failed to fetch');
+		expect(toCutoutError(err).reason).toBe('offline');
+		expect(worker.terminate).toHaveBeenCalledOnce();
+	});
+
+	it('rejects when the worker itself crashes, and still terminates it', async () => {
+		const worker = new FakeWorker([{ crash: 'WebAssembly.instantiate(): Out of memory' }]);
+		const err = await maskInWorker(new ArrayBuffer(4), undefined, () => worker).catch((e) => e);
+		expect(toCutoutError(err).reason).toBe('unsupported');
+		expect(worker.terminate).toHaveBeenCalledOnce();
+	});
+
+	it('calls a browser without workers unsupported', async () => {
+		vi.stubGlobal('Worker', undefined);
+		try {
+			const err = await maskInWorker(new ArrayBuffer(4)).catch((e) => e);
+			expect(toCutoutError(err).reason).toBe('unsupported');
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });
 
@@ -203,15 +354,23 @@ const fakeBlob = (fake: Fake, type = 'image/png') => new Blob([JSON.stringify(fa
 
 class FakeCanvas {
 	drawn: { fake: Fake; dx: number; dy: number } | null = null;
+	draws: { image: unknown; args: number[]; op: string }[] = [];
 	constructor(
 		readonly width: number,
 		readonly height: number
 	) {}
 	getContext() {
-		return {
+		const context = {
+			canvas: this,
 			imageSmoothingQuality: 'low',
+			globalCompositeOperation: 'source-over',
 			clearRect: () => {},
-			drawImage: (image: Fake, dx: number, dy: number) => (this.drawn = { fake: image, dx, dy }),
+			createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+			putImageData: () => {},
+			drawImage: (image: Fake, ...args: number[]) => {
+				this.draws.push({ image, args, op: context.globalCompositeOperation });
+				this.drawn = { fake: image, dx: args[0], dy: args[1] };
+			},
 			getImageData: () => {
 				const food = this.drawn?.fake.food;
 				const boxes = food
@@ -220,6 +379,7 @@ class FakeCanvas {
 				return { data: pixels(this.width, this.height, boxes) };
 			}
 		};
+		return context;
 	}
 	async convertToBlob({ type = 'image/png' } = {}) {
 		return fakeBlob({ width: this.width, height: this.height, food: null }, type);
@@ -312,5 +472,51 @@ describe('cutOutFood', () => {
 		vi.stubGlobal('Image', undefined);
 		const failure = cutOutFood(new Blob(['nope']), { segmenter: finds(null) });
 		await expect(failure).rejects.toMatchObject({ reason: 'failed' });
+	});
+
+	it('cuts with the model in a worker, masking the full-size photo', async () => {
+		const canvases: FakeCanvas[] = [];
+		vi.stubGlobal(
+			'OffscreenCanvas',
+			class extends FakeCanvas {
+				constructor(width: number, height: number) {
+					super(width, height);
+					canvases.push(this);
+				}
+			}
+		);
+		const worker = new FakeWorker([
+			{ type: 'cutting' },
+			{ type: 'mask', mask: new Uint8ClampedArray(MODEL_EDGE * MODEL_EDGE).fill(255).buffer }
+		]);
+		const seen: CutoutProgress[] = [];
+		const blob = await segmentWithModel(
+			fakeBlob({ width: 800, height: 600 }),
+			(p) => seen.push(p),
+			() => worker
+		);
+		expect(blob.type).toBe('image/png');
+		expect(seen).toEqual([{ stage: 'loading' }, { stage: 'cutting' }]);
+		// The model saw a 320px square of RGBA, handed over rather than copied.
+		const { message, transfer } = worker.sent[0];
+		expect(message.rgba.byteLength).toBe(MODEL_EDGE * MODEL_EDGE * 4);
+		expect(transfer).toEqual([message.rgba]);
+		expect(worker.terminate).toHaveBeenCalledOnce();
+		// The photo, then its mask stretched over it, at full size.
+		const out = canvases.find((c) => c.width === 800)!;
+		expect(out.draws.map((d) => [d.op, ...d.args])).toEqual([
+			['source-over', 0, 0, 800, 600],
+			['destination-in', 0, 0, 800, 600]
+		]);
+		expect(out.draws[1].image).toBeInstanceOf(FakeCanvas);
+	});
+
+	it('terminates the worker and fails calmly when the model does', async () => {
+		const worker = new FakeWorker([{ type: 'error', message: 'Failed to fetch' }]);
+		const failure = cutOutFood(fakeBlob({ width: 100, height: 100 }), {
+			segmenter: (image, onProgress) => segmentWithModel(image, onProgress, () => worker)
+		});
+		await expect(failure).rejects.toMatchObject({ reason: 'offline' });
+		expect(worker.terminate).toHaveBeenCalledOnce();
 	});
 });
