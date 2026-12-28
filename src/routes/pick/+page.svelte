@@ -239,6 +239,7 @@
 							plateStyle={picked.plateStyle}
 							plateShape={picked.plateShape}
 							photoUrl={picked.coverUrl}
+							isCutout={picked.coverIsCutout}
 							label={picked.coverUrl ? `${picked.name} on its plate` : null}
 						/>
 					</div>

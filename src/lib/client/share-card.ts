@@ -152,11 +152,12 @@ function loadPlateImage(dish: { plateStyle: string; plateShape: string }): Promi
  * The same plate CeramicPlate.svelte shows, on canvas: the plate photograph
  * scaled into a `size` box centred on (cx, cy), with the dish photo clipped
  * to the well (in perspective in a bowl or cup) and the rim's shadow laid
- * over its edge.
+ * over its edge. A food cutout instead sits on top of the whole plate,
+ * unclipped and flat, so it can overhang the rim.
  */
 function drawPlate(
 	ctx: Ctx,
-	dish: { name: string; plateStyle: string; plateShape: string },
+	dish: { name: string; plateStyle: string; plateShape: string; coverIsCutout?: boolean },
 	plateImage: Photo | null,
 	photo: Photo | null,
 	cx: number,
@@ -192,11 +193,23 @@ function drawPlate(
 		ctx.stroke(body);
 	}
 
-	if (photo && photo.width > 0 && photo.height > 0) {
+	if (photo && photo.width > 0 && photo.height > 0 && dish.coverIsCutout) {
+		// Contain-fit the transparent food over the whole plate, as CeramicPlate
+		// does, with only its soft contact shadow on the glaze.
+		const scale = Math.min(100 / photo.width, 100 / photo.height);
+		const w = photo.width * scale;
+		const h = photo.height * scale;
+		ctx.save();
+		ctx.shadowColor = 'rgba(30, 22, 16, 0.42)';
+		ctx.shadowBlur = 1.8 * unit;
+		ctx.shadowOffsetX = 0.5 * unit;
+		ctx.shadowOffsetY = 0.9 * unit;
+		ctx.drawImage(photo, 50 - w / 2, 50 - h / 2, w, h);
+		ctx.restore();
+	} else if (photo && photo.width > 0 && photo.height > 0) {
 		// Cover-fit the photo into the well's square, laid into perspective in
-		// a bowl or cup, clipped to the well. A transparent food cutout gets a
-		// soft contact shadow on the glaze; an opaque photo fills the well, so
-		// its shadow lands outside the clip.
+		// a bowl or cup, clipped to the well. It fills the well, so its contact
+		// shadow lands outside the clip.
 		ctx.save();
 		ctx.clip(well);
 		const box = geometry.photo;

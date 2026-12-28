@@ -2,10 +2,11 @@
 	// A handmade plate from the catalog in $lib/plates, shown as its studio
 	// photograph (static/plates, made by scripts/generate-plates.mjs). Pass a
 	// photo to serve the dish in the well; without one the empty glaze shows.
-	// A transparent food cutout sits on the glaze with a soft contact shadow;
-	// a full-bleed photo covers the well, so its shadow falls outside the clip.
-	// Bowls and cups are seen from three-quarters: the photo lies in
-	// perspective on the food's surface inside the mouth (see wellGeometry).
+	// A transparent food cutout (isCutout) sits on top of the whole plate, free
+	// to overhang the rim, with a soft contact shadow; a full-bleed photo covers
+	// the well, so its shadow falls outside the clip. Bowls and cups are seen
+	// from three-quarters: a full photo lies in perspective on the food's
+	// surface inside the mouth (see wellGeometry).
 	import {
 		getPlate,
 		isValidPlateShape,
@@ -19,6 +20,7 @@
 		plateStyle,
 		plateShape = null,
 		photoUrl = null,
+		isCutout = false,
 		label = null,
 		size = '100%',
 		class: className = ''
@@ -27,6 +29,8 @@
 		/** Overrides the plate's own shape when it is a valid shape. */
 		plateShape?: string | null;
 		photoUrl?: string | null;
+		/** The photo is transparent food, served over the plate rather than in the well. */
+		isCutout?: boolean;
 		/** Accessible name; omit for a decorative plate. */
 		label?: string | null;
 		size?: string;
@@ -76,7 +80,19 @@
 		preserveAspectRatio="none"
 	/>
 
-	{#if photoUrl}
+	{#if photoUrl && isCutout}
+		<image
+			data-dish-photo
+			data-cutout
+			href={photoUrl}
+			x="0"
+			y="0"
+			width="100"
+			height="100"
+			preserveAspectRatio="xMidYMid meet"
+			filter="url(#{uid}-contact)"
+		/>
+	{:else if photoUrl}
 		<g clip-path="url(#{uid}-well)">
 			<g transform={well.transform || undefined}>
 				<image

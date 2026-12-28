@@ -145,6 +145,7 @@
 								plateStyle={dish.plateStyle}
 								plateShape={dish.plateShape}
 								photoUrl={dish.coverUrl}
+								isCutout={dish.coverIsCutout}
 							/>
 						</div>
 						<div class="min-w-0 flex-1">

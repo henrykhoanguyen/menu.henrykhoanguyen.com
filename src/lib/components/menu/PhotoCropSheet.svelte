@@ -4,7 +4,9 @@
 	// export (laid in perspective in a bowl or cup), so what sits in the plate
 	// here is what the menu shows.
 	// "Cut out food" lifts the food off its background, on the device, and sets
-	// it straight on the plate's glaze; "Full photo" goes back to the original.
+	// it on top of the whole plate, as CeramicPlate serves a cutout: framed over
+	// the full plate, flat, never clipped to the well, so food can overhang the
+	// rim. "Full photo" goes back to the original.
 	import { onDestroy, untrack } from 'svelte';
 	import CeramicPlate from '$lib/components/CeramicPlate.svelte';
 	import { cutOutFood, cutoutErrorMessage, type CutoutProgress } from '$lib/client/cutout';
@@ -74,6 +76,13 @@
 	const photoUrl = $derived(shown?.url ?? null);
 	const size = $derived(shown ? { width: shown.width, height: shown.height } : null);
 	const busy = $derived(applying || cutting !== null);
+	// Where the crop square lands: the well's photo square for a full photo, the
+	// whole plate, seen flat, for a cutout.
+	const view = $derived(
+		mode === 'cutout'
+			? { ...well, photo: { x: 0, y: 0, width: 100, height: 100 }, tilt: 1, transform: '' }
+			: well
+	);
 
 	/** An object URL for `blob`, once the browser has decoded it. */
 	async function open(blob: Blob): Promise<Shown> {
@@ -173,12 +182,12 @@
 			: `Loading model… ${Math.round(cutting.progress * 100)}%`;
 	});
 
-	// The photo laid out in viewBox units so the crop square fills the well's
+	// The photo laid out in viewBox units so the crop square fills the view's
 	// photo square (before the well's perspective transform).
 	const layout = $derived.by(() => {
 		if (!size) return null;
 		const rect = computeCropRect(size.width, size.height, crop);
-		const { photo } = well;
+		const { photo } = view;
 		const scale = photo.width / rect.sw;
 		return {
 			x: photo.x - rect.sx * scale,
@@ -197,18 +206,18 @@
 	}
 
 	/**
-	 * The frame (the well's photo square) in screen pixels across and down
+	 * The frame (the view's photo square) in screen pixels across and down
 	 * (foreshortened in a bowl or cup), and a point's place in it.
 	 */
 	function frame() {
 		const box = stage!.getBoundingClientRect();
 		const scale = box.width / 100;
-		const px = well.photo.width * scale;
+		const px = view.photo.width * scale;
 		return {
 			px,
-			py: px * well.tilt,
+			py: px * view.tilt,
 			at: (x: number, y: number) =>
-				wellPhotoPoint(well, (x - box.left) / scale, (y - box.top) / scale)
+				wellPhotoPoint(view, (x - box.left) / scale, (y - box.top) / scale)
 		};
 	}
 
@@ -305,7 +314,9 @@
 				Frame it on the plate
 			</h2>
 			<p class="mt-1 text-sm text-muted">
-				Drag to move the food into the well. Pinch, scroll or use the slider to zoom.
+				{mode === 'cutout'
+					? 'Drag to place the food on the plate. Pinch, scroll or use the slider to zoom.'
+					: 'Drag to move the food into the well. Pinch, scroll or use the slider to zoom.'}
 			</p>
 		</header>
 
@@ -332,9 +343,9 @@
 			data-mode={mode}
 		>
 			{#if layout && photoUrl}
-				<!-- The whole photo, faint, so the parts outside the well stay in view. -->
+				<!-- The whole photo, faint, so the parts outside the frame stay in view. -->
 				<svg viewBox="0 0 100 100" class="absolute inset-0 size-full" aria-hidden="true">
-					<g transform={well.transform || undefined}>
+					<g transform={view.transform || undefined}>
 						<image href={photoUrl} {...layout} preserveAspectRatio="none" opacity="0.35" />
 					</g>
 				</svg>
@@ -348,7 +359,7 @@
 				>
 					<defs>
 						<clipPath id="{uid}-well"><path d={well.path} /></clipPath>
-						<!-- The contact shadow CeramicPlate gives a cutout on the glaze. -->
+						<!-- The contact shadow CeramicPlate gives a cutout on the plate. -->
 						<filter id="{uid}-contact" x="-20%" y="-20%" width="140%" height="140%">
 							<feDropShadow
 								dx="0.5"
@@ -359,19 +370,30 @@
 							/>
 						</filter>
 					</defs>
-					<g clip-path="url(#{uid}-well)">
-						<g transform={well.transform || undefined}>
-							<image
-								href={photoUrl}
-								{...layout}
-								preserveAspectRatio="none"
-								filter={mode === 'cutout' ? `url(#${uid}-contact)` : undefined}
-								data-crop-photo
-								data-cutout={mode === 'cutout' ? '' : undefined}
-							/>
+					{#if mode === 'cutout'}
+						<!-- On top of the plate, unclipped, exactly as CeramicPlate serves it. -->
+						<image
+							href={photoUrl}
+							{...layout}
+							preserveAspectRatio="none"
+							filter="url(#{uid}-contact)"
+							data-crop-photo
+							data-cutout
+						/>
+					{:else}
+						<g clip-path="url(#{uid}-well)">
+							<g transform={well.transform || undefined}>
+								<image href={photoUrl} {...layout} preserveAspectRatio="none" data-crop-photo />
+							</g>
 						</g>
-					</g>
-					<path d={well.path} fill="none" stroke={plate.accent} stroke-width="0.8" />
+						<path
+							d={well.path}
+							fill="none"
+							stroke={plate.accent}
+							stroke-width="0.8"
+							data-well-outline
+						/>
+					{/if}
 				</svg>
 			{:else}
 				<p
@@ -414,7 +436,7 @@
 					<span class="text-accent" aria-hidden="true">●</span>
 					{cutoutError}
 				{:else if mode === 'cutout'}
-					The food sits right on the glaze. Drag or zoom to settle it.
+					The food sits on top of the plate. Drag or zoom to place it.
 				{:else if !cutout}
 					Cutting out runs on this phone or computer. The first time downloads a model.
 				{/if}

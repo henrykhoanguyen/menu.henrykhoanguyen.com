@@ -9,12 +9,15 @@
 	let {
 		plateStyle = $bindable(),
 		plateShape = $bindable(),
-		photoUrl = null
+		photoUrl = null,
+		isCutout = false
 	}: {
 		plateStyle: string;
 		plateShape: string;
 		/** Shown in the shape previews so the household sees the real dish. */
 		photoUrl?: string | null;
+		/** `photoUrl` is a transparent food cutout that sits on top of the plate. */
+		isCutout?: boolean;
 	} = $props();
 
 	const SHAPE_NAMES: Record<PlateShape, string> = {
@@ -150,7 +153,7 @@
 					]}
 				>
 					<span class="block size-9 shrink-0">
-						<CeramicPlate plateStyle={plate.id} plateShape={shape} {photoUrl} />
+						<CeramicPlate plateStyle={plate.id} plateShape={shape} {photoUrl} {isCutout} />
 					</span>
 					<span>{SHAPE_NAMES[shape]}</span>
 				</button>

@@ -73,7 +73,16 @@ describe('alphaBoundingBox', () => {
 });
 
 describe('frameSubject', () => {
-	it('centres the food in the well with padding all round', () => {
+	it('sets the food across about three quarters of the plate', () => {
+		// A cutout's crop square is served over the whole 100-unit plate.
+		const box = { x: 300, y: 300, width: 400, height: 400 };
+		const rect = computeCropRect(1000, 1000, frameSubject(1000, 1000, box));
+		const share = box.width / rect.sw;
+		expect(share).toBeGreaterThanOrEqual(0.75);
+		expect(share).toBeLessThanOrEqual(0.8);
+	});
+
+	it('centres the food in the frame with padding all round', () => {
 		const box = { x: 250, y: 300, width: 400, height: 320 };
 		const crop = frameSubject(1000, 1000, box);
 		const rect = computeCropRect(1000, 1000, crop);

@@ -27,8 +27,13 @@ export const CUTOUT_EDGE = 1600;
 export const ALPHA_THRESHOLD = 32;
 /** A row or column needs this share of solid pixels to count as food, not a speck. */
 export const NOISE_SHARE = 0.004;
-/** Room around the food, per side, as a share of its larger edge. */
-export const CUTOUT_PADDING = 0.12;
+/**
+ * Room around the food, per side, as a share of its larger edge. A cutout is
+ * served across the whole plate, so this sets the food at about 77% of the
+ * plate's width: it fills the well and can overhang the rim without reaching
+ * the plate's edge.
+ */
+export const CUTOUT_PADDING = 0.15;
 
 export const CUTOUT_MODEL = 'imgly/isnet-general-onnx';
 

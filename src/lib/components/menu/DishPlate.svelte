@@ -10,6 +10,7 @@
 		plateStyle,
 		plateShape,
 		photoUrl = null,
+		isCutout = false,
 		label = null,
 		class: className = ''
 	}: {
@@ -17,6 +18,8 @@
 		plateStyle: string | null | undefined;
 		plateShape?: string | null;
 		photoUrl?: string | null;
+		/** The photo is a transparent food cutout that sits on top of the plate. */
+		isCutout?: boolean;
 		/** Accessible name; omit when nearby text already names the dish. */
 		label?: string | null;
 		class?: string;
@@ -27,7 +30,7 @@
 </script>
 
 <span class={['@container relative block aspect-square w-full', className]}>
-	<CeramicPlate {plateStyle} {plateShape} {photoUrl} {label} />
+	<CeramicPlate {plateStyle} {plateShape} {photoUrl} {isCutout} {label} />
 	{#if !photoUrl && initial}
 		<span
 			class="pointer-events-none absolute inset-0 grid place-items-center font-display text-[30cqw] leading-none opacity-70"

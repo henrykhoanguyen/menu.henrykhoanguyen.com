@@ -23,6 +23,8 @@
 	const title = $derived(meal.dish?.name ?? meal.note ?? 'A meal');
 	const note = $derived(meal.dish ? meal.note : null);
 	const plateUrl = $derived(meal.dish?.coverUrl ?? meal.photos[0]?.url ?? null);
+	// Only the dish's own cover can be a cutout; a meal photo is always full.
+	const plateIsCutout = $derived(!!meal.dish?.coverUrl && !!meal.dish.coverIsCutout);
 
 	async function confirmDelete() {
 		deleting = true;
@@ -41,6 +43,7 @@
 			plateStyle={meal.dish?.plateStyle}
 			plateShape={meal.dish?.plateShape}
 			photoUrl={plateUrl}
+			isCutout={plateIsCutout}
 			size="3.25rem"
 			class="shrink-0"
 		/>

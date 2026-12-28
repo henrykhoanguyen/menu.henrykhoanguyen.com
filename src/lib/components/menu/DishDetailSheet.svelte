@@ -115,6 +115,7 @@
 				plateStyle={dish.plateStyle}
 				plateShape={dish.plateShape}
 				photoUrl={dish.coverUrl}
+				isCutout={dish.coverIsCutout}
 				label={dish.coverUrl ? `${dish.name} on its plate` : null}
 				class="mx-auto max-w-64"
 			/>
