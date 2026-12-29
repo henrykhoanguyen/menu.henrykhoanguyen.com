@@ -405,6 +405,13 @@ describe('detail', () => {
 		expect(
 			(await handleRecipeDetail(params({ id: 'api4meal:3' }), { fetchImpl: down })).status
 		).toBe(502);
+		const moved = vi.fn<typeof fetch>(
+			async () => new Response(null, { status: 301, headers: { location: 'https://evil.test/' } })
+		);
+		expect(
+			(await handleRecipeDetail(params({ id: 'api4meal:4' }), { fetchImpl: moved })).status
+		).toBe(502);
+		expect(moved.mock.calls[0][1]?.redirect).toBe('manual');
 	});
 
 	it('caches details for fifteen minutes', async () => {
@@ -481,12 +488,16 @@ describe('image proxy', () => {
 	});
 
 	it('refuses redirects', async () => {
-		const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
-			if (init?.redirect === 'error') throw new TypeError('redirect not allowed');
-			return image('image/jpeg');
-		});
+		const fetchImpl = vi.fn<typeof fetch>(
+			async () =>
+				new Response(null, {
+					status: 302,
+					headers: { location: 'http://169.254.169.254/', 'content-type': 'image/jpeg' }
+				})
+		);
 		expect((await get(API4MEAL_IMG, fetchImpl)).status).toBe(502);
-		expect(fetchImpl.mock.calls[0][1]?.redirect).toBe('error');
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
+		expect(fetchImpl.mock.calls[0][1]?.redirect).toBe('manual');
 	});
 
 	it('rejects failed responses and other content types', async () => {

@@ -77,6 +77,9 @@ const API4MEAL = 'https://api4meal.online/v1';
 const IMAGE_HOSTS = new Set(['www.themealdb.com', 'api4meal.online']);
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const RECIPE_ID = /^(mealdb|api4meal):([0-9]{1,12})$/;
+// Redirects are never followed: a 3xx comes back as is and fails the `ok`
+// check. (Workers rejects `redirect: 'error'` without a compatibility flag.)
+const NO_REDIRECT = 'manual';
 
 const searchLimiter = createRateLimiter({
 	limit: RECIPE_LIMITS.searchRequests,
@@ -130,7 +133,7 @@ async function fetchJson(
 ): Promise<{ status: number; data: unknown }> {
 	const response = await fetchImpl(url, {
 		headers: { accept: 'application/json' },
-		redirect: 'error',
+		redirect: NO_REDIRECT,
 		signal: AbortSignal.timeout(timeoutMs)
 	});
 	if (!response.ok) return { status: response.status, data: null };
@@ -572,7 +575,7 @@ export async function handleRecipeImage(
 	try {
 		response = await fetchImpl(url.href, {
 			headers: { accept: IMAGE_TYPES.join(', ') },
-			redirect: 'error',
+			redirect: NO_REDIRECT,
 			signal: AbortSignal.timeout(RECIPE_LIMITS.imageTimeoutMs)
 		});
 	} catch {
