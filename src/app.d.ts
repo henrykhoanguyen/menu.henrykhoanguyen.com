@@ -19,6 +19,8 @@ declare global {
 				DB: D1Database;
 				PHOTOS: R2Bucket;
 				SESSION_SECRET?: string;
+				/** Google AI Studio key for photo inference; the feature is off without it. */
+				GEMINI_API_KEY?: string;
 			};
 			context: ExecutionContext;
 			caches: CacheStorage & { default: Cache };
