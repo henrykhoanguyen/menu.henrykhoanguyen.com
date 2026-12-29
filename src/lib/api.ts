@@ -2,9 +2,12 @@
 
 export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; error: string };
 
+/** What an aborted request resolves to; callers that aborted it ignore it. */
+export const ABORTED = 'The request was cancelled.';
+
 export async function api<T = unknown>(
 	path: string,
-	init: { method?: string; body?: unknown } = {}
+	init: { method?: string; body?: unknown; signal?: AbortSignal } = {}
 ): Promise<ApiResult<T>> {
 	let response: Response;
 	try {
@@ -15,9 +18,11 @@ export async function api<T = unknown>(
 					? { accept: 'application/json' }
 					: { accept: 'application/json', 'content-type': 'application/json' },
 			body: init.body === undefined ? undefined : JSON.stringify(init.body),
-			credentials: 'same-origin'
+			credentials: 'same-origin',
+			signal: init.signal
 		});
 	} catch {
+		if (init.signal?.aborted) return { ok: false, status: 0, error: ABORTED };
 		return { ok: false, status: 0, error: "You're offline. Check your connection and try again." };
 	}
 	const data: unknown = await response.json().catch(() => null);

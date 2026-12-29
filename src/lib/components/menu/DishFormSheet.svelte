@@ -4,10 +4,21 @@
 	// A cover photo is framed on its plate first; the original file is kept so
 	// re-framing always crops from the full photo, never from an earlier crop.
 	// A food cutout made while framing is kept too, and uploads with its alpha.
+	// A recipe lookup, or an opt-in read of the photos, can fill the fields in;
+	// the values they replace are kept so one tap undoes it.
 	// Mount it fresh for each use: the form reads `dish` once.
 	import { onDestroy, untrack } from 'svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
 	import TextField from '$lib/components/TextField.svelte';
+	import {
+		inferDishFromPhotos,
+		mergeDraftIntoForm,
+		photoSetFingerprint,
+		preparePhotoForInfer,
+		type AssistDraft,
+		type FormFields,
+		type RecipeDetail
+	} from '$lib/client/assist';
 	import {
 		createDish,
 		deletePhoto,
@@ -28,6 +39,7 @@
 	import { MENU_LIMITS, addTags, checkLinkUrl, moveItem } from '$lib/menu';
 	import { DEFAULT_PLATE_ID, getPlate } from '$lib/plates';
 	import DishPlate from './DishPlate.svelte';
+	import DishSearchBox from './DishSearchBox.svelte';
 	import PhotoCropSheet from './PhotoCropSheet.svelte';
 	import PlatePicker from './PlatePicker.svelte';
 	import Sheet from './Sheet.svelte';
@@ -109,6 +121,19 @@
 	let nameError = $state<string | null>(null);
 	let photoError = $state<string | null>(null);
 
+	// The recipe lookup is up front for a new dish and one tap away when editing.
+	let lookingUp = $state(initial === null);
+	// The last fill, with the form as it was before it, for Undo.
+	type Snapshot = { fields: FormFields; cover: Cover | null; coverSource: CoverSource | null };
+	let filled = $state.raw<{ from: string; before: Snapshot } | null>(null);
+	let assistNote = $state<string | null>(null);
+	let inferring = $state(false);
+	let inferError = $state<string | null>(null);
+	// The photo set last read, so the same photos are never sent twice.
+	let inferredFor = $state<string | null>(null);
+	let inferJob: AbortController | null = null;
+	onDestroy(() => inferJob?.abort());
+
 	const editing = $derived(dishId !== null);
 	const coverUrl = $derived(
 		cover?.kind === 'saved' ? cover.url : cover?.kind === 'pending' ? cover.item.previewUrl : null
@@ -117,6 +142,38 @@
 	const keptSteps = $derived(savedSteps.filter((p) => !removedIds.includes(p.id)));
 	const stepPhotoCount = $derived(keptSteps.length + pendingSteps.length);
 	const quickLabels = $derived(labels.slice(0, 8).map((l) => l.label));
+
+	type InferPart = { id: string; size?: number; load: () => Promise<Blob> };
+	// The confirmed photos to read: the cover (from its full original) first,
+	// then step photos, four at most.
+	const inferParts = $derived.by(() => {
+		const parts: InferPart[] = [];
+		const source = coverSource?.file;
+		if (cover?.kind === 'pending') {
+			const blob = cover.item.photo.blob;
+			parts.push({
+				id: `cover-${cover.item.id}`,
+				size: blob.size,
+				load: async () => source ?? blob
+			});
+		} else if (cover?.kind === 'saved') {
+			const url = cover.url;
+			parts.push({ id: cover.id, load: () => fetchPhoto(url) });
+		}
+		for (const photo of keptSteps) {
+			parts.push({ id: photo.id, load: () => fetchPhoto(photo.url) });
+		}
+		for (const item of pendingSteps) {
+			const blob = item.photo.blob;
+			parts.push({ id: `step-${item.id}`, size: blob.size, load: async () => blob });
+		}
+		return parts.slice(0, 4);
+	});
+	const inferPrint = $derived(photoSetFingerprint(inferParts));
+	const inferDone = $derived(inferredFor === inferPrint);
+	const canInfer = $derived(
+		inferParts.length > 0 && cropping === null && preparing === 0 && !saving && !inferring
+	);
 
 	// Object URLs to revoke; bookkeeping only, never rendered.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
@@ -180,7 +237,7 @@
 
 	// --- Photos -----------------------------------------------------------------
 
-	async function prepare(file: File): Promise<Pending | null> {
+	async function prepare(file: Blob): Promise<Pending | null> {
 		preparing++;
 		try {
 			const photo = await preparePhoto(file);
@@ -267,6 +324,98 @@
 	function removePending(item: Pending) {
 		release(item.previewUrl);
 		pendingSteps = pendingSteps.filter((p) => p.id !== item.id);
+	}
+
+	// --- Filling in from a recipe or the photos -----------------------------------
+
+	function readFields(): FormFields {
+		return {
+			name,
+			label,
+			tags: [...tags],
+			notes,
+			steps: steps.map((s) => s.text).filter((text) => text.trim()),
+			links: links.map((l) => ({ label: l.label, url: l.url }))
+		};
+	}
+
+	function writeFields(fields: FormFields) {
+		name = fields.name;
+		label = fields.label;
+		tags = [...fields.tags];
+		notes = fields.notes;
+		steps = (fields.steps.length ? fields.steps : ['']).map((text) => ({ id: uid(), text }));
+		links = fields.links.map((l) => ({ id: uid(), ...l, error: null }));
+		nameError = tagError = error = null;
+	}
+
+	function fill(draft: AssistDraft, from: string): Snapshot {
+		const before = { fields: readFields(), cover, coverSource };
+		writeFields(mergeDraftIntoForm(before.fields, draft));
+		filled = { from, before };
+		return before;
+	}
+
+	function undoFill() {
+		if (!filled) return;
+		const { before } = filled;
+		writeFields(before.fields);
+		if (cover !== before.cover) {
+			if (cover?.kind === 'pending') release(cover.item.previewUrl);
+			cover = before.cover;
+			coverSource = before.coverSource;
+		}
+		filled = null;
+		inferredFor = null;
+		assistNote = null;
+	}
+
+	async function useRecipe(detail: RecipeDetail, image: Blob | null) {
+		assistNote = inferError = photoError = null;
+		const before = fill(detail, detail.name);
+		if (!image) {
+			if (detail.proxyImageUrl)
+				assistNote = 'The recipe’s photo didn’t load. You can add your own.';
+			return;
+		}
+		const item = await prepare(image);
+		if (!item) return;
+		// Undone while the photo was getting ready: leave the cover as it was.
+		if (filled?.before !== before) return release(item.previewUrl);
+		// The cover it replaces stays in the snapshot for Undo, so keep its preview.
+		cover = { kind: 'pending', item, isCutout: false };
+		coverSource = { file: image };
+	}
+
+	async function fillFromPhotos() {
+		if (!canInfer || inferDone) return;
+		const parts = inferParts;
+		const print = inferPrint;
+		const job = new AbortController();
+		inferJob = job;
+		inferring = true;
+		inferError = assistNote = null;
+		try {
+			const images = await Promise.all(
+				parts.map(async (p) => preparePhotoForInfer(await p.load()))
+			);
+			if (job.signal.aborted) return;
+			const result = await inferDishFromPhotos(images, job.signal);
+			if (job.signal.aborted) return;
+			if (!result.ok) {
+				inferError = result.error;
+				return;
+			}
+			fill(result.data, parts.length > 1 ? 'your photos' : 'your photo');
+			inferredFor = print;
+		} catch (err) {
+			if (!job.signal.aborted) inferError = (err as Error).message;
+		} finally {
+			if (inferJob === job) {
+				inferJob = null;
+				inferring = false;
+			}
+		}
 	}
 
 	// --- Save -------------------------------------------------------------------
@@ -424,6 +573,35 @@
 			</button>
 		</header>
 
+		{#if lookingUp}
+			<DishSearchBox onselect={useRecipe} disabled={saving} />
+		{:else}
+			<button
+				type="button"
+				onclick={() => (lookingUp = true)}
+				class={[quietButton, 'justify-self-start']}
+			>
+				{@render icon('M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm9 2-4-4')}
+				Look up a recipe
+			</button>
+		{/if}
+
+		<div aria-live="polite" class="empty:hidden">
+			{#if filled}
+				<div
+					class="flex items-center justify-between gap-3 rounded-xl border border-line bg-bg py-1.5 pr-1.5 pl-3.5"
+				>
+					<p class="text-sm text-ink">
+						Filled in from <span class="font-medium">{filled.from}</span>. Change anything you like.
+					</p>
+					<button type="button" onclick={undoFill} class={[quietButton, 'shrink-0']}>Undo</button>
+				</div>
+			{/if}
+			{#if assistNote}
+				<p class="mt-2 text-xs text-muted">{assistNote}</p>
+			{/if}
+		</div>
+
 		<!-- Live plate: the dish as it will appear on the menu. -->
 		<div class="flex items-center gap-4">
 			<DishPlate
@@ -472,6 +650,31 @@
 				{/if}
 			</div>
 		</div>
+
+		{#if inferParts.length > 0 && cropping === null}
+			<div class="grid gap-2 rounded-xl border border-dashed border-line p-3">
+				<p id="infer-hint" class="text-xs leading-relaxed text-muted">
+					{inferParts.length > 1 ? 'Happy with the photos?' : 'Happy with the photo?'} Fill in the dish,
+					ingredients and steps from {inferParts.length > 1 ? 'them' : 'it'}.
+				</p>
+				<button
+					type="button"
+					onclick={fillFromPhotos}
+					disabled={!canInfer || inferDone}
+					aria-describedby="infer-hint"
+					class={[quietButton, 'justify-self-start']}
+				>
+					{inferring
+						? 'Reading the photos…'
+						: inferDone
+							? 'Filled from these photos'
+							: inferParts.length > 1
+								? 'Fill from photos'
+								: 'Fill from photo'}
+				</button>
+				<FormAlert message={inferError} />
+			</div>
+		{/if}
 
 		<div class="grid gap-4">
 			<div class="grid gap-1.5">
