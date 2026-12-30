@@ -95,6 +95,16 @@ describe('parseInferredDish', () => {
 		});
 	});
 
+	it('strips tags and control characters a photo talked the model into', () => {
+		const dish = parseInferredDish(
+			JSON.stringify({
+				name: 'Pho<script>alert(1)</script>\u0007',
+				steps: ['Simmer <img src=x onerror=alert(1)>the\u0000 bones.']
+			})
+		);
+		expect(dish).toMatchObject({ name: 'Pho alert(1)', steps: ['Simmer the bones.'] });
+	});
+
 	it('strips a markdown fence', () => {
 		const content = '```json\n' + JSON.stringify(DISH) + '\n```';
 		expect(parseInferredDish(content)?.name).toBe('Spaghetti Carbonara');
@@ -191,6 +201,17 @@ describe('inferDish', () => {
 		const result = await inferDish('k', [IMAGE], { fetchImpl, sleep: noSleep });
 		expect(result).toMatchObject({ ok: false, status: 503 });
 		expect(fetchImpl).toHaveBeenCalledTimes(2);
+	});
+
+	it('never follows redirects, and lets go of the body it refuses', async () => {
+		const cancel = vi.fn();
+		const fetchImpl = vi.fn<typeof fetch>(
+			async () => new Response(new ReadableStream({ cancel }), { status: 302 })
+		);
+		const result = await inferDish('key', [IMAGE], { fetchImpl, sleep: noSleep });
+		expect(result).toMatchObject({ ok: false, status: 502 });
+		expect(fetchImpl.mock.calls[0][1]?.redirect).toBe('manual');
+		expect(cancel).toHaveBeenCalledTimes(1);
 	});
 
 	it('does not retry other failures', async () => {

@@ -15,6 +15,7 @@ import { discard, mimeOf, readCapped, readTextCapped } from './body';
 import { cleanHttpUrl } from './dishes';
 import { apiError } from './http';
 import { cleanSteps } from './infer';
+import { detectImageType } from './photos';
 import { createRateLimiter, createTtlCache, tooManyRequests } from './throttle';
 
 export type RecipeSource = 'mealdb' | 'api4meal' | 'forkue' | 'textualchef';
@@ -597,10 +598,11 @@ export function splitInstructions(raw: string): string[] {
 		.map(collapse)
 		.filter((line) => line && !/^step\s*\d+[.:]?$/i.test(line) && !/^\d+[.)]?$/.test(line));
 	if (parts.length === 1 && parts[0].length > 300) {
-		const sentences = parts[0].match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) ?? parts;
+		// Split, not matched: matching backtracks quadratically over text without breaks.
+		const sentences = parts[0].split(/(?<=[.!?])\s+/);
 		parts = [];
 		let current = '';
-		for (const sentence of sentences.map(collapse)) {
+		for (const sentence of sentences) {
 			if (current && current.length + sentence.length + 1 > 240) {
 				parts.push(current);
 				current = sentence;
@@ -949,8 +951,8 @@ export async function handleRecipeImage(
 		return apiError(502, 'Couldn’t load that image.');
 	}
 
-	const type = mimeOf(response);
-	if (!IMAGE_TYPES.includes(type)) {
+	// Only spares a pointless download: the bytes below decide the type.
+	if (!IMAGE_TYPES.includes(mimeOf(response))) {
 		await discard(response);
 		return apiError(415, 'That image type isn’t supported.');
 	}
@@ -966,10 +968,12 @@ export async function handleRecipeImage(
 		return apiError(502, 'Couldn’t load that image.');
 	}
 	if (!bytes) return apiError(413, 'That image is too large.');
+	const type = detectImageType(bytes);
+	if (!type) return apiError(415, 'That image type isn’t supported.');
 
 	return new Response(bytes, {
 		headers: {
-			'content-type': type,
+			'content-type': type.mimeType,
 			'content-length': String(bytes.byteLength),
 			'cache-control': 'private, max-age=86400',
 			'x-content-type-options': 'nosniff'

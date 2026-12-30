@@ -8,7 +8,7 @@
 import { json } from '@sveltejs/kit';
 import { MEAL_SLOTS, isMealSlot, type MealSlot } from '$lib/calendar';
 import { MENU_LIMITS } from '$lib/menu';
-import { toDataUrl } from '$lib/text';
+import { HTML_TAG, toDataUrl } from '$lib/text';
 import { fail, ok, type Result } from './auth';
 import { discard, mimeOf, readCapped, readTextCapped } from './body';
 import { apiError } from './http';
@@ -20,6 +20,7 @@ import {
 	cleanSteps,
 	defaultSleep
 } from './infer';
+import { detectImageType } from './photos';
 import { ingredientTag, splitInstructions } from './recipes';
 import { createRateLimiter, tooManyRequests } from './throttle';
 
@@ -35,6 +36,8 @@ export const IMPORT_LIMITS = {
 	timeoutMs: 8000,
 	notes: 600,
 	cuisines: 3,
+	/** Named JSON-LD recipes tried on one page before giving up. */
+	candidates: 10,
 	requests: 10,
 	windowMs: 60_000
 } as const;
@@ -211,7 +214,7 @@ function decodeBytes(bytes: Uint8Array, charset = 'utf-8'): string {
 	}
 }
 
-const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif'];
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
 /** The cover as a data URL, or undefined when it can't be had safely. */
 async function fetchPhotoDataUrl(
@@ -221,15 +224,15 @@ async function fetchPhotoDataUrl(
 	const opened = await openSafely(imageUrl, IMAGE_TYPES.join(', '), fetchImpl);
 	if (!opened.ok || !opened.response) return undefined;
 	const { response } = opened;
-	const type = mimeOf(response);
-	if (!response.body || !IMAGE_TYPES.includes(type)) {
+	// Only spares a pointless download: the bytes below decide the type.
+	if (!response.body || !IMAGE_TYPES.includes(mimeOf(response))) {
 		await discard(response);
 		return undefined;
 	}
 	try {
 		const bytes = await readCapped(response.body, IMPORT_LIMITS.imageBytes);
-		if (!bytes?.byteLength) return undefined;
-		return toDataUrl(type, bytes);
+		const type = bytes && detectImageType(bytes);
+		return type ? toDataUrl(type.mimeType, bytes) : undefined;
 	} catch {
 		return undefined;
 	}
@@ -272,9 +275,7 @@ function decodeEntities(value: string): string {
 }
 
 const stripTags = (value: string) =>
-	value
-		.replace(/<(?:br|\/p|\/li|\/div|\/tr|\/h[1-6])\b[^<>]*>/gi, '\n')
-		.replace(/<[/!]?[a-z-][^<>]*>/gi, ' ');
+	value.replace(/<(?:br|\/p|\/li|\/div|\/tr|\/h[1-6])\b[^<>]*>/gi, '\n').replace(HTML_TAG, ' ');
 
 /** Untrusted text without tags, entities or control characters, one trimmed line each. */
 function plainLines(value: unknown, max: number = IMPORT_LIMITS.pageText): string[] {
@@ -435,6 +436,7 @@ function imageOf(value: unknown): string | null {
 export function parseJsonLdRecipe(
 	html: string
 ): { recipe: ImportedRecipe; image: string | null } | null {
+	let candidates = 0;
 	for (const { attrs, content } of scripts(html)) {
 		if (!/application\/ld\+json/i.test(attrs)) continue;
 		let data: unknown;
@@ -445,9 +447,12 @@ export function parseJsonLdRecipe(
 			continue;
 		}
 		for (const node of recipeNodes(data)) {
+			const name = node.name ?? node.headline;
+			if (typeof name !== 'string' || !name.trim()) continue;
+			if (++candidates > IMPORT_LIMITS.candidates) return null;
 			const lines = instructionLines(node.recipeInstructions);
 			const recipe = shapeRecipe({
-				name: node.name ?? node.headline,
+				name,
 				ingredients: node.recipeIngredient ?? node.ingredients,
 				steps: lines.length === 1 ? splitInstructions(lines[0]) : lines,
 				mealType: toMealType(node.recipeCategory),

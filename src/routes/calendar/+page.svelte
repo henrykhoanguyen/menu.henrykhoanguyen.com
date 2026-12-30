@@ -65,9 +65,8 @@
 		// Same page, only the query changes; resolve() has no query support.
 		// eslint-disable-next-line svelte/no-navigation-without-resolve
 		return goto(`${resolve('/calendar')}${query ? `?${query}` : ''}`, {
-			replaceState: true,
-			keepFocus: true,
-			noScroll: true
+			replace: true,
+			reset: false
 		});
 	}
 

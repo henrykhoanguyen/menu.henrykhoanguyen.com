@@ -567,6 +567,13 @@ describe('detail', () => {
 		expect(steps.length).toBeGreaterThan(1);
 		expect(steps.join(' ')).toBe(paragraph);
 	});
+
+	it('stays linear on long text without sentence breaks', () => {
+		const start = performance.now();
+		splitInstructions('a'.repeat(200_000));
+		splitInstructions('.'.repeat(200_000) + 'a');
+		expect(performance.now() - start).toBeLessThan(500);
+	});
 });
 
 const forkueCard = {
@@ -980,23 +987,21 @@ describe('Wikipedia photo fallback', () => {
 });
 
 describe('image proxy', () => {
-	const image = (
-		type: string,
-		bytes = new Uint8Array([1, 2, 3]),
-		headers: Record<string, string> = {}
-	) => new Response(bytes, { status: 200, headers: { 'content-type': type, ...headers } });
+	const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+	const image = (type: string, bytes = JPEG, headers: Record<string, string> = {}) =>
+		new Response(bytes, { status: 200, headers: { 'content-type': type, ...headers } });
 	const get = (url: string, fetchImpl: typeof fetch) =>
 		handleRecipeImage(params({ url }), { fetchImpl });
 
-	it('serves allowlisted JPEG, PNG and WebP images', async () => {
+	it('serves allowlisted images as the type their bytes say', async () => {
 		for (const type of ['image/jpeg', 'image/png', 'image/webp; charset=binary']) {
 			const fetchImpl = vi.fn<typeof fetch>(async () => image(type));
 			const response = await get(MEALDB_IMG, fetchImpl);
 			expect(response.status).toBe(200);
-			expect(response.headers.get('content-type')).toBe(type.split(';')[0]);
+			expect(response.headers.get('content-type')).toBe('image/jpeg');
 			expect(response.headers.get('cache-control')).toBe('private, max-age=86400');
 			expect(response.headers.get('x-content-type-options')).toBe('nosniff');
-			expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+			expect(new Uint8Array(await response.arrayBuffer())).toEqual(JPEG);
 		}
 	});
 
@@ -1063,6 +1068,9 @@ describe('image proxy', () => {
 			);
 			expect(response.status).toBe(415);
 		}
+		const svg = new TextEncoder().encode('<svg onload="alert(1)"/>');
+		const disguised = vi.fn<typeof fetch>(async () => image('image/png', svg));
+		expect((await get(MEALDB_IMG, disguised)).status).toBe(415);
 	});
 
 	it('rejects images over 5 MiB by header or while reading', async () => {
@@ -1082,9 +1090,9 @@ describe('image proxy', () => {
 		);
 		expect((await get(MEALDB_IMG, endless)).status).toBe(413);
 
-		const fits = vi.fn<typeof fetch>(async () =>
-			image('image/png', new Uint8Array(RECIPE_LIMITS.imageBytes))
-		);
+		const largest = new Uint8Array(RECIPE_LIMITS.imageBytes);
+		largest.set(JPEG);
+		const fits = vi.fn<typeof fetch>(async () => image('image/jpeg', largest));
 		expect((await get(MEALDB_IMG, fits)).status).toBe(200);
 	});
 });

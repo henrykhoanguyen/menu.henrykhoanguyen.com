@@ -13,6 +13,8 @@ import * as statusRoute from '../../routes/api/auth/status/+server';
 import * as inviteRoute from '../../routes/api/invites/[key]/+server';
 import * as invitesRoute from '../../routes/api/invites/+server';
 import * as syncRoute from '../../routes/api/sync/+server';
+import { actions as inviteActions } from '../../routes/invite/[code]/+page.server';
+import { actions as loginActions } from '../../routes/login/+page.server';
 import {
 	INVITE_TTL_MS,
 	SESSION_COOKIE,
@@ -27,6 +29,7 @@ import {
 } from './auth';
 import { sha256Hex } from './crypto';
 import { bumpHouseholdSyncVersion, getHouseholdSyncVersion } from './sync';
+import { AUTH_LIMITS, resetAuthLimits } from './throttle';
 import { TestCookies, createEvent, createTestDb, type TestD1, type TestEventInit } from './testing';
 
 type Handler = (event: RequestEvent) => Response | Promise<Response>;
@@ -35,12 +38,13 @@ let db: TestD1;
 
 beforeEach(() => {
 	db = createTestDb();
+	resetAuthLimits();
 });
 
 /** Runs a request through the auth hook and then the route handler. */
 async function call(handler: Handler, path: string, init: TestEventInit = {}) {
 	const event = createEvent(path, { db, ...init });
-	const response = await handle({ event, resolve: (e) => handler(e) });
+	const response = await handle({ event, resolve: async (e) => handler(e) });
 	// Loosely typed on purpose: assertions below check the shape.
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const body: any = response.headers.get('content-type')?.includes('json')
@@ -739,7 +743,7 @@ describe('household isolation', () => {
 });
 
 describe('auth hook', () => {
-	const ok = () => new Response('ok');
+	const ok = async () => new Response('ok');
 	const run = async (path: string, init: TestEventInit = {}) =>
 		handle({ event: createEvent(path, { db, ...init }), resolve: ok });
 
@@ -750,7 +754,8 @@ describe('auth hook', () => {
 		['POST', '/api/invites'],
 		['DELETE', '/api/invites/some-id'],
 		['GET', '/api/invites/some-code/extra'],
-		['GET', '/api/anything-new']
+		['GET', '/api/anything-new'],
+		['GET', '/%61pi/dishes']
 	])('returns 401 JSON for %s %s when signed out', async (method, path) => {
 		const res = await run(path, { method });
 		expect(res.status).toBe(401);
@@ -799,7 +804,7 @@ describe('auth hook', () => {
 		expect((await run('/invite/abc')).status).toBe(200);
 	});
 
-	it('keeps pages renderable without a D1 binding (vite preview)', async () => {
+	it('keeps pages renderable without a D1 binding', async () => {
 		for (const path of ['/', '/calendar', '/pick', '/settings', '/login']) {
 			expect((await run(path, { db: null })).status).toBe(200);
 		}
@@ -817,7 +822,7 @@ describe('page caching', () => {
 	const html = () =>
 		new Response('<!doctype html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
 	const run = async (path: string, resolve: () => Response, init: TestEventInit = {}) =>
-		handle({ event: createEvent(path, { db, ...init }), resolve });
+		handle({ event: createEvent(path, { db, ...init }), resolve: async () => resolve() });
 
 	it('marks HTML pages private, no-store', async () => {
 		const { cookies } = await setupOwner();
@@ -853,7 +858,7 @@ describe('page caching', () => {
 		expect(res.headers.get('cache-control')).toBe('private, no-store');
 	});
 
-	it('leaves an explicit policy, non-HTML responses and the API alone', async () => {
+	it('keeps API responses out of caches, and leaves explicit policies and assets alone', async () => {
 		const cached = () =>
 			new Response('<!doctype html>', {
 				headers: { 'content-type': 'text/html', 'cache-control': 'public, max-age=60' }
@@ -861,7 +866,85 @@ describe('page caching', () => {
 		expect((await run('/login', cached)).headers.get('cache-control')).toBe('public, max-age=60');
 		const asset = () => new Response('{}', { headers: { 'content-type': 'application/json' } });
 		expect((await run('/manifest.webmanifest', asset)).headers.get('cache-control')).toBeNull();
-		expect((await run('/api/auth/status', html)).headers.get('cache-control')).toBeNull();
+		expect((await run('/api/auth/status', asset)).headers.get('cache-control')).toBe(
+			'private, no-store'
+		);
+		expect((await run('/api/auth/status', cached)).headers.get('cache-control')).toBe(
+			'public, max-age=60'
+		);
+	});
+});
+
+describe('attempt limits', () => {
+	const junk = (init: TestEventInit = {}) => ({ method: 'POST', body: {}, ...init });
+	const loginForm = (email: string) => {
+		const form = new FormData();
+		form.set('email', email);
+		form.set('password', 'wrong-password');
+		return form;
+	};
+
+	it('limits sign-ins per address before any password work', async () => {
+		for (let i = 0; i < AUTH_LIMITS.loginIp; i++) {
+			expect((await call(loginRoute.POST, '/api/auth/login', junk())).status).toBe(401);
+		}
+		const queries = db.queries.length;
+		const res = await call(loginRoute.POST, '/api/auth/login', junk({ body: OWNER }));
+		expect(res.status).toBe(429);
+		expect(Number(res.response.headers.get('retry-after'))).toBeGreaterThan(0);
+		expect(db.queries.length).toBe(queries);
+	});
+
+	it('limits sign-ins per account across addresses, the API and the form alike', async () => {
+		await setupOwner();
+		const from = (i: number, init: TestEventInit) =>
+			Object.assign(createEvent('/login', { db, method: 'POST', ...init }), {
+				getClientAddress: () => `203.0.113.${i}`
+			});
+		// An oversized password is refused without hashing, which keeps this fast.
+		const body = { email: ' HENRY@example.com ', password: 'x'.repeat(600) };
+		for (let i = 0; i < AUTH_LIMITS.loginId; i++) {
+			expect((await loginRoute.POST(from(i, { body }))).status).toBe(401);
+		}
+		expect((await loginRoute.POST(from(99, { body }))).status).toBe(429);
+		const event = from(100, { form: loginForm(OWNER.email) });
+		expect(await loginActions.default(event as never)).toMatchObject({
+			status: 429,
+			data: { email: OWNER.email }
+		});
+	});
+
+	it('limits setup, registration and the invite form together, and invite checks', async () => {
+		await setupOwner();
+		for (let i = 1; i < AUTH_LIMITS.account; i++) {
+			const [handler, path] =
+				i % 2
+					? ([setupRoute.POST, '/api/auth/setup'] as const)
+					: ([registerRoute.POST, '/api/auth/register'] as const);
+			expect((await call(handler, path, junk())).status).not.toBe(429);
+		}
+		expect((await call(setupRoute.POST, '/api/auth/setup', junk())).status).toBe(429);
+		expect((await call(registerRoute.POST, '/api/auth/register', junk())).status).toBe(429);
+		const event = createEvent('/invite/x', {
+			db,
+			method: 'POST',
+			form: loginForm('a@b.co'),
+			params: { code: 'x' }
+		});
+		expect(await inviteActions.default(event as never)).toMatchObject({ status: 429 });
+
+		const check = () => call(inviteRoute.GET, '/api/invites/x', { params: { key: 'x' } });
+		for (let i = 0; i < AUTH_LIMITS.invite; i++) expect((await check()).status).toBe(404);
+		expect((await check()).status).toBe(429);
+	});
+
+	it('refuses oversized JSON and form bodies unparsed', async () => {
+		await setupOwner();
+		const padding = 'x'.repeat(256 * 1024);
+		const body = { email: OWNER.email, password: OWNER.password, padding };
+		expect((await call(loginRoute.POST, '/api/auth/login', junk({ body }))).status).toBe(401);
+		const event = createEvent('/login', { db, method: 'POST', form: loginForm(padding) });
+		expect(await loginActions.default(event as never)).toMatchObject({ status: 413 });
 	});
 });
 

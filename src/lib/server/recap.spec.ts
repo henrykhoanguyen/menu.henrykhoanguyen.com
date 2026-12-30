@@ -31,7 +31,7 @@ beforeEach(async () => {
 
 async function call(handler: Handler, path: string, init: TestEventInit = {}) {
 	const event = createEvent(path, { db, cookies: me.cookies, ...init });
-	const response = await handle({ event, resolve: (e) => handler(e) });
+	const response = await handle({ event, resolve: async (e) => handler(e) });
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const body: any = await response.json();
 	return { status: response.status, body };

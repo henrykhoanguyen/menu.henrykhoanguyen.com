@@ -15,15 +15,16 @@ declare global {
 		// interface PageData {}
 		// interface PageState {}
 		interface Platform {
-			env: {
-				DB: D1Database;
-				PHOTOS: R2Bucket;
-				SESSION_SECRET?: string;
-				/** Google AI Studio key for photo inference; the feature is off without it. */
-				GEMINI_API_KEY?: string;
-			};
-			context: ExecutionContext;
-			caches: CacheStorage & { default: Cache };
+			/** Set by the hook from `cloudflare:workers`. */
+			env: Cloudflare.Env;
+		}
+	}
+	namespace Cloudflare {
+		interface Env {
+			DB: D1Database;
+			PHOTOS: R2Bucket;
+			/** Google AI Studio key for photo inference; the feature is off without it. */
+			GEMINI_API_KEY?: string;
 		}
 	}
 }

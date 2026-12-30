@@ -64,8 +64,8 @@ export default defineConfig({
 		}
 	],
 	webServer: {
-		// `vite preview` emulates the D1 binding with local state in .wrangler/,
-		// so apply the migrations there first.
+		// The preview is `wrangler dev` on the built Worker, with its local D1 state
+		// in .wrangler/, so apply the migrations there first.
 		command: skipBuild
 			? 'npm run db:migrate:local && npm run preview -- --port 4173'
 			: 'npm run build && npm run db:migrate:local && npm run preview -- --port 4173',

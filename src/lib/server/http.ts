@@ -7,7 +7,7 @@ export function apiError(status: number, message: string): Response {
 	return json({ error: message }, { status });
 }
 
-/** The D1 binding, or null when running without wrangler (e.g. `vite preview`). */
+/** The D1 binding, or null when the binding is missing. */
 export function getDb(platform: App.Platform | undefined): D1Database | null {
 	return platform?.env?.DB ?? null;
 }

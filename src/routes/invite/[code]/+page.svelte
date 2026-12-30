@@ -1,7 +1,5 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
-	import { enhance } from '$app/forms';
-	import type { SubmitFunction } from '@sveltejs/kit';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import { resolve } from '$app/paths';
 	import AuthShell from '$lib/components/AuthShell.svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
@@ -47,12 +45,7 @@
 		title="Join {data.invite.householdName}"
 		lede="Make your account to share the household menu. This invite works once, until {expires}."
 	>
-		<form
-			method="POST"
-			class="grid gap-4"
-			aria-busy={busy}
-			{@attach fromAction(enhance, () => submitting)}
-		>
+		<form method="POST" class="grid gap-4" aria-busy={busy} {@attach enhance(submitting)}>
 			<TextField
 				label="Your name"
 				name="name"

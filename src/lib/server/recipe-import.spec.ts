@@ -138,8 +138,13 @@ describe('recipe pages', () => {
 	});
 
 	it('inlines the cover photo, and drops one that is private, mistyped or too large', async () => {
-		const image = (type: string, bytes: number) => () =>
-			new Response(new Uint8Array(bytes), { headers: { 'content-type': type } });
+		const image =
+			(type: string, bytes: number, signature = [0xff, 0xd8, 0xff]) =>
+			() =>
+				new Response(
+					Uint8Array.from({ length: bytes }, (_, i) => signature[i] ?? 0),
+					{ headers: { 'content-type': type } }
+				);
 		const load = async (photo: Route) => {
 			const fetchImpl = fakeFetch({
 				'https://example.com/pho': page(ldJson(RECIPE)),
@@ -149,15 +154,26 @@ describe('recipe pages', () => {
 			if (!result.ok || !result.value.ok) throw new Error('Expected a recipe.');
 			return result.value.recipe;
 		};
-		expect((await load(image('image/jpeg', 3))).photoDataUrl).toBe('data:image/jpeg;base64,AAAA');
+		expect((await load(image('image/jpeg', 3))).photoDataUrl).toBe('data:image/jpeg;base64,/9j/');
 		for (const photo of [
 			image('text/html', 3),
 			image('image/svg+xml', 3),
+			image('image/jpeg', 5, [...new TextEncoder().encode('<svg>')]),
 			image('image/jpeg', IMPORT_LIMITS.imageBytes + 1),
 			redirectTo('https://10.0.0.1/x.jpg')
 		]) {
 			expect(await load(photo)).not.toHaveProperty('photoDataUrl');
 		}
+	});
+});
+
+describe('hostile JSON-LD', () => {
+	it('skips nameless recipes and tries at most ten named ones', () => {
+		const empty = { '@type': 'Recipe', name: 'Nothing here' };
+		const nameless = { ...RECIPE, name: ' ' };
+		const parse = (nodes: unknown[]) => parseJsonLdRecipe(ldJson([...nodes, RECIPE]));
+		expect(parse([...Array(50).fill(nameless), ...Array(9).fill(empty)])).not.toBeNull();
+		expect(parse(Array(10).fill(empty))).toBeNull();
 	});
 });
 

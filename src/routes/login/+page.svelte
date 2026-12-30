@@ -1,7 +1,5 @@
 <script lang="ts">
-	import { fromAction } from 'svelte/attachments';
-	import { enhance } from '$app/forms';
-	import type { SubmitFunction } from '@sveltejs/kit';
+	import { enhance, type SubmitFunction } from '$app/forms';
 	import AuthShell from '$lib/components/AuthShell.svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
 	import TextField from '$lib/components/TextField.svelte';
@@ -61,12 +59,7 @@
 	{#if !data.available}
 		<FormAlert message="Menu can't reach its database right now. Try again soon." />
 	{:else}
-		<form
-			method="POST"
-			class="grid gap-4"
-			aria-busy={busy}
-			{@attach fromAction(enhance, () => submitting)}
-		>
+		<form method="POST" class="grid gap-4" aria-busy={busy} {@attach enhance(submitting)}>
 			{#if setup}
 				<TextField
 					label="Household name"

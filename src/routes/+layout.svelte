@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { dev } from '$app/environment';
+	import { dev } from '$app/env';
 	import { invalidateAll } from '$app/navigation';
 	import { navigating, page } from '$app/state';
 	import BottomNav from '$lib/components/BottomNav.svelte';

@@ -53,3 +53,14 @@ export async function readTextCapped(
 	const bytes = await readCapped(source.body, limit);
 	return bytes && new TextDecoder().decode(bytes);
 }
+
+/** Plenty for the sign-in and invite forms, which are open to anyone. */
+export const MAX_FORM_BYTES = 64 * 1024;
+
+/** The body as a form, whatever its declared length; null when it is over `limit` bytes. */
+export async function readFormCapped(request: Request, limit: number): Promise<FormData | null> {
+	const bytes = request.body ? await readCapped(request.body, limit) : new Uint8Array();
+	if (!bytes) return null;
+	const type = request.headers.get('content-type') ?? '';
+	return new Response(bytes, { headers: { 'content-type': type } }).formData();
+}

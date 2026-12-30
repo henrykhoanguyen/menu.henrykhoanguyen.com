@@ -6,6 +6,7 @@
 import { MAX_MEAL_PHOTOS } from '$lib/calendar';
 import { MENU_LIMITS } from '$lib/menu';
 import { fail, ok, type Result, type SessionUser } from './auth';
+import { readFormCapped } from './body';
 import {
 	PHOTO_COLUMNS,
 	dishInHousehold,
@@ -97,12 +98,14 @@ export async function parseUpload(request: Request): Promise<Result<UploadInput>
 	if (declared > MAX_PHOTO_BYTES + MULTIPART_OVERHEAD) {
 		return fail(413, 'Photos must be 5 MB or smaller.');
 	}
-	let form: FormData;
+	let form: FormData | null;
 	try {
-		form = await request.formData();
+		// Content-Length may be missing or wrong, so the stream itself is capped too.
+		form = await readFormCapped(request, MAX_PHOTO_BYTES + MULTIPART_OVERHEAD);
 	} catch {
 		return fail(400, 'That upload could not be read.');
 	}
+	if (!form) return fail(413, 'Photos must be 5 MB or smaller.');
 
 	const kind = form.get('kind');
 	if (typeof kind !== 'string' || !(PHOTO_KINDS as readonly string[]).includes(kind)) {
@@ -200,8 +203,10 @@ export async function savePhoto(
 		input.kind === 'dish_cover'
 			? (
 					await db
-						.prepare("SELECT id, r2_key FROM photos WHERE dish_id = ? AND kind = 'dish_cover'")
-						.bind(input.dishId)
+						.prepare(
+							"SELECT id, r2_key FROM photos WHERE dish_id = ? AND household_id = ? AND kind = 'dish_cover'"
+						)
+						.bind(input.dishId, householdId)
 						.all<{ id: string; r2_key: string }>()
 				).results
 			: [];
@@ -240,8 +245,10 @@ export async function savePhoto(
 	if (input.kind === 'dish_cover') {
 		statements.push(
 			db
-				.prepare("DELETE FROM photos WHERE dish_id = ? AND kind = 'dish_cover' AND id != ?")
-				.bind(input.dishId, id),
+				.prepare(
+					"DELETE FROM photos WHERE dish_id = ? AND household_id = ? AND kind = 'dish_cover' AND id != ?"
+				)
+				.bind(input.dishId, householdId, id),
 			db
 				.prepare(
 					'UPDATE dishes SET cover_photo_id = ?, updated_at = ? WHERE id = ? AND household_id = ?'

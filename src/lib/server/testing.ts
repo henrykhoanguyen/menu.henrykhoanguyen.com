@@ -217,7 +217,7 @@ export function createTestR2(): TestR2 {
 	return new TestR2();
 }
 
-type CookieRecord = { value: string; options: Parameters<Cookies['set']>[2] };
+type CookieRecord = { value: string; options: NonNullable<Parameters<Cookies['set']>[2]> };
 
 export class TestCookies implements Cookies {
 	readonly jar = new Map<string, CookieRecord>();
@@ -236,12 +236,16 @@ export class TestCookies implements Cookies {
 		return [...this.jar].map(([name, { value }]) => ({ name, value }));
 	}
 
-	set(name: string, value: string, options: CookieRecord['options']) {
+	set(name: string, value: string, options: CookieRecord['options'] = {}) {
 		this.jar.set(name, { value, options });
 	}
 
-	delete(name: string, options: CookieRecord['options']) {
+	delete(name: string, options: CookieRecord['options'] = {}) {
 		this.jar.set(name, { value: '', options: { ...options, maxAge: 0 } });
+	}
+
+	parse(): never {
+		throw new Error('TestCookies.parse is not implemented');
 	}
 
 	serialize(name: string, value: string) {

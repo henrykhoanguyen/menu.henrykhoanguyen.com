@@ -6,6 +6,7 @@
 
 import type { Cookies } from '@sveltejs/kit';
 import { collapse } from '$lib/text';
+import { readTextCapped } from './body';
 import { generateToken, hashPassword, sha256Hex, verifyPassword } from './crypto';
 
 export const SESSION_COOKIE = 'menu_session';
@@ -72,10 +73,13 @@ function checkPassword(value: unknown): string | null {
 	return null;
 }
 
-/** Parses a JSON object body; anything else becomes an empty object. */
+/** Far above any real JSON body, a dish with full notes, steps and links included. */
+const MAX_JSON_BYTES = 256 * 1024;
+
+/** Parses a JSON object body; anything else, or anything oversized, becomes an empty object. */
 export async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
 	try {
-		const body: unknown = await request.json();
+		const body: unknown = JSON.parse((await readTextCapped(request, MAX_JSON_BYTES)) ?? '');
 		return body && typeof body === 'object' && !Array.isArray(body)
 			? (body as Record<string, unknown>)
 			: {};

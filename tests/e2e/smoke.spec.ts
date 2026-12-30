@@ -20,6 +20,13 @@ test('bottom navigation is visible and reachable', async ({ page }) => {
 	await expect(nav.getByRole('link', { name: 'Calendar' })).toHaveAttribute('aria-current', 'page');
 });
 
+test('pages carry the Content Security Policy with a nonce', async ({ request }) => {
+	const policy = (await request.get('/')).headers()['content-security-policy'];
+	expect(policy).toMatch(/script-src [^;]*'nonce-/);
+	expect(policy).toContain("frame-ancestors 'none'");
+	expect(policy).not.toMatch(/cdn\.jsdelivr\.net(?!\/npm\/onnxruntime-web@)/);
+});
+
 test('PWA manifest, icons and service worker are served', async ({ page, request }) => {
 	await page.goto('/');
 	const href = await page.locator('link[rel="manifest"]').getAttribute('href');

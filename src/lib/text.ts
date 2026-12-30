@@ -8,6 +8,12 @@ export function clampText(value: unknown, max: number): string {
 	return typeof value === 'string' ? collapse(value).slice(0, max).trim() : '';
 }
 
+/** An HTML tag or comment opener. */
+export const HTML_TAG = /<[/!]?[a-z-][^<>]*>/gi;
+
+/** `value` with HTML tags and control characters replaced by spaces. */
+export const stripMarkup = (value: string) => value.replace(HTML_TAG, ' ').replace(/\p{Cc}/gu, ' ');
+
 /** The text items of a list, or [] when it isn't one. */
 export function textList(value: unknown): string[] {
 	return Array.isArray(value)

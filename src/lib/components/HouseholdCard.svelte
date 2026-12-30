@@ -129,7 +129,7 @@
 
 	async function signOut() {
 		await api('/api/auth/logout', { method: 'POST' });
-		await goto(resolve('/login'), { invalidateAll: true });
+		await goto(resolve('/login'), { refreshAll: true });
 	}
 </script>
 
