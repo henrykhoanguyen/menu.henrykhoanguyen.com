@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Meal calendar and food diary. View, month, day and diary filters live in
+	// Meal calendar and food diary. View, span, month, day and diary filters live in
 	// the URL so a household sync (invalidateAll) reloads exactly this screen.
 	import { onMount } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
@@ -14,6 +14,7 @@
 		type WeekStart
 	} from '$lib/calendar';
 	import CalendarMonthGrid from '$lib/components/calendar/CalendarMonthGrid.svelte';
+	import CalendarWeekStrip from '$lib/components/calendar/CalendarWeekStrip.svelte';
 	import DaySlots from '$lib/components/calendar/DaySlots.svelte';
 	import LogMealSheet from '$lib/components/calendar/LogMealSheet.svelte';
 	import MealTimeline from '$lib/components/calendar/MealTimeline.svelte';
@@ -35,12 +36,15 @@
 	type Sheet = { meal: MealLog | null; date: string; slot: MealSlot };
 	let sheet = $state<Sheet | null>(null);
 
+	// Reassigned when a meal is copied, so it shows at once; the next load
+	// resets it to what the server says.
+	let meals = $derived(data.meals);
 	const mealCounts = $derived.by(() => {
 		const counts: Record<string, number> = {};
-		for (const meal of data.meals) counts[meal.mealDate] = (counts[meal.mealDate] ?? 0) + 1;
+		for (const meal of meals) counts[meal.mealDate] = (counts[meal.mealDate] ?? 0) + 1;
 		return counts;
 	});
-	const dayMeals = $derived(data.meals.filter((meal) => meal.mealDate === data.selectedDate));
+	const dayMeals = $derived(meals.filter((meal) => meal.mealDate === data.selectedDate));
 
 	onMount(() => {
 		now = new Date();
@@ -83,6 +87,10 @@
 		navigate({ view: view === 'diary' ? 'diary' : null });
 	}
 
+	function setSpan(span: 'month' | 'week') {
+		navigate({ span: span === 'week' ? 'week' : null, month: data.selectedDate.slice(0, 7) });
+	}
+
 	async function setWeekStart(next: WeekStart) {
 		if (next === weekStart) return;
 		error = null;
@@ -109,6 +117,19 @@
 		await invalidateAll();
 	}
 
+	/** Copies the dish and note (not the photos). Resolves to an error message, or null. */
+	async function repeatMeal(meal: MealLog, mealDate: string, slot: MealSlot) {
+		const result = await api<MealLog>('/api/meals', {
+			method: 'POST',
+			body: { mealDate, slot, dishId: meal.dishId, note: meal.note }
+		});
+		if (!result.ok) return result.error;
+		const copy = result.data;
+		if (!meals.some((m) => m.id === copy.id)) meals = [...meals, copy];
+		void invalidateAll();
+		return null;
+	}
+
 	function closeSheet(changed: boolean) {
 		sheet = null;
 		if (changed) void invalidateAll();
@@ -121,6 +142,13 @@
 			: 'text-muted hover:text-ink'
 	];
 </script>
+
+<!-- An app left open overnight must not copy "today" to yesterday. -->
+<svelte:document
+	onvisibilitychange={() => {
+		if (document.visibilityState === 'visible') now = new Date();
+	}}
+/>
 
 <div class="flex items-end justify-between gap-3">
 	<PageHeader title="Calendar" eyebrow="Meal log" />
@@ -169,27 +197,51 @@
 	</div>
 
 	{#if data.view === 'calendar' && data.available}
-		<div class="flex items-center gap-2" role="group" aria-label="Week starts on">
-			<span class="text-xs text-muted" aria-hidden="true">Week starts</span>
-			<div class="flex gap-1 rounded-xl border border-line bg-bg p-1">
+		<div class="flex w-full flex-wrap items-center justify-between gap-2">
+			<div
+				class="flex gap-1 rounded-xl border border-line bg-bg p-1"
+				role="group"
+				aria-label="Calendar span"
+			>
 				<button
 					type="button"
-					aria-pressed={weekStart === 'mon'}
-					aria-label="Start weeks on Monday"
-					onclick={() => setWeekStart('mon')}
-					class={[segment(weekStart === 'mon'), 'min-w-11 px-2']}
+					aria-pressed={data.span === 'month'}
+					onclick={() => setSpan('month')}
+					class={segment(data.span === 'month')}
 				>
-					Mon
+					Month
 				</button>
 				<button
 					type="button"
-					aria-pressed={weekStart === 'sun'}
-					aria-label="Start weeks on Sunday"
-					onclick={() => setWeekStart('sun')}
-					class={[segment(weekStart === 'sun'), 'min-w-11 px-2']}
+					aria-pressed={data.span === 'week'}
+					onclick={() => setSpan('week')}
+					class={segment(data.span === 'week')}
 				>
-					Sun
+					Week
 				</button>
+			</div>
+			<div class="flex items-center gap-2" role="group" aria-label="Week starts on">
+				<span class="text-xs text-muted" aria-hidden="true">Week starts</span>
+				<div class="flex gap-1 rounded-xl border border-line bg-bg p-1">
+					<button
+						type="button"
+						aria-pressed={weekStart === 'mon'}
+						aria-label="Start weeks on Monday"
+						onclick={() => setWeekStart('mon')}
+						class={[segment(weekStart === 'mon'), 'min-w-11 px-2']}
+					>
+						Mon
+					</button>
+					<button
+						type="button"
+						aria-pressed={weekStart === 'sun'}
+						aria-label="Start weeks on Sunday"
+						onclick={() => setWeekStart('sun')}
+						class={[segment(weekStart === 'sun'), 'min-w-11 px-2']}
+					>
+						Sun
+					</button>
+				</div>
 			</div>
 		</div>
 	{/if}
@@ -215,26 +267,39 @@
 	/>
 {:else}
 	<div class="pb-4">
-		<CalendarMonthGrid
-			year={data.month.year}
-			month={data.month.month}
-			{weekStart}
-			{today}
-			selectedDate={data.selectedDate}
-			{maxDate}
-			{mealCounts}
-			onmonth={showMonth}
-			onselect={selectDay}
-			ontoday={() => selectDay(today)}
-		/>
+		{#if data.span === 'week'}
+			<CalendarWeekStrip
+				{weekStart}
+				{today}
+				selectedDate={data.selectedDate}
+				{maxDate}
+				{mealCounts}
+				onselect={selectDay}
+			/>
+		{:else}
+			<CalendarMonthGrid
+				year={data.month.year}
+				month={data.month.month}
+				{weekStart}
+				{today}
+				selectedDate={data.selectedDate}
+				{maxDate}
+				{mealCounts}
+				onmonth={showMonth}
+				onselect={selectDay}
+				ontoday={() => selectDay(today)}
+			/>
+		{/if}
 		<DaySlots
 			date={data.selectedDate}
 			{today}
+			{maxDate}
 			meals={dayMeals}
 			canPlan={data.selectedDate <= maxDate}
 			onlog={openLog}
 			onedit={openEdit}
 			ondelete={deleteMeal}
+			onrepeat={repeatMeal}
 		/>
 	</div>
 {/if}
