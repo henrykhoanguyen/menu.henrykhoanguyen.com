@@ -6,6 +6,7 @@ import {
 	addDaysIso,
 	addMonthsIso,
 	buildMonthGrid,
+	buildWeek,
 	formatDayHeading,
 	formatMonthTitle,
 	formatShortDate,
@@ -155,6 +156,27 @@ describe('buildMonthGrid', () => {
 			expect([35, 42]).toContain(mon.length);
 			expect([35, 42]).toContain(sun.length);
 		}
+	});
+});
+
+describe('buildWeek', () => {
+	const span = (date: string, weekStart: 'mon' | 'sun') => {
+		const week = buildWeek(date, weekStart, '2026-12-30');
+		expect(week).toHaveLength(7);
+		return [week[0].date, week[6].date];
+	};
+
+	it('crosses the year boundary for both week starts', () => {
+		expect(span('2026-12-30', 'mon')).toEqual(['2026-12-28', '2027-01-03']);
+		expect(span('2026-12-30', 'sun')).toEqual(['2026-12-27', '2027-01-02']);
+		// Sunday closes a Monday week but opens a Sunday one.
+		expect(span('2027-01-03', 'mon')).toEqual(['2026-12-28', '2027-01-03']);
+		expect(span('2027-01-03', 'sun')).toEqual(['2027-01-03', '2027-01-09']);
+	});
+
+	it('crosses month boundaries, including a leap February', () => {
+		expect(span('2028-03-01', 'sun')).toEqual(['2028-02-27', '2028-03-04']);
+		expect(buildWeek('2028-03-01', 'mon').map((c) => c.day)).toEqual([28, 29, 1, 2, 3, 4, 5]);
 	});
 });
 

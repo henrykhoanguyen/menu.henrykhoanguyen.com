@@ -74,6 +74,9 @@ export function addDaysIso(date: string, days: number): string {
 	return toIso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
 }
 
+/** Moves a date by whole days; the week strip steps by +/- 7. */
+export const shiftDate = addDaysIso;
+
 /** The furthest date a meal can be planned for: today + 6 months. */
 export function maxPlanDateIso(now: Date = new Date()): string {
 	return addMonthsIso(todayIso(now), MAX_LOOKAHEAD_MONTHS);
@@ -91,6 +94,10 @@ export function weekdayOf(date: string): number {
 	return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay();
 }
 
+/** How many days `date` falls after the first day of its week. */
+const weekOffset = (date: string, weekStart: WeekStart) =>
+	(weekdayOf(date) - (weekStart === 'mon' ? 1 : 0) + 7) % 7;
+
 export type DayCell = { date: string; day: number; inMonth: boolean; isToday: boolean };
 
 /**
@@ -104,7 +111,7 @@ export function buildMonthGrid(
 	today: string = todayIso()
 ): DayCell[] {
 	const first = toIso(year, month, 1);
-	const offset = (weekdayOf(first) - (weekStart === 'mon' ? 1 : 0) + 7) % 7;
+	const offset = weekOffset(first, weekStart);
 	const rows = Math.max(5, Math.ceil((offset + daysInMonth(year, month)) / 7));
 	const start = addDaysIso(first, -offset);
 	const monthPrefix = first.slice(0, 7);
@@ -115,6 +122,24 @@ export function buildMonthGrid(
 			day: Number(date.slice(8)),
 			inMonth: date.startsWith(monthPrefix),
 			isToday: date === today
+		};
+	});
+}
+
+/** The seven days of the week containing `date`; `inMonth` is relative to `date`. */
+export function buildWeek(
+	date: string,
+	weekStart: WeekStart,
+	today: string = todayIso()
+): DayCell[] {
+	const start = shiftDate(date, -weekOffset(date, weekStart));
+	return Array.from({ length: 7 }, (_, i) => {
+		const day = shiftDate(start, i);
+		return {
+			date: day,
+			day: Number(day.slice(8)),
+			inMonth: day.slice(0, 7) === date.slice(0, 7),
+			isToday: day === today
 		};
 	});
 }
