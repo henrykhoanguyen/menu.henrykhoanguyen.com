@@ -1,9 +1,10 @@
-// The calendar and food diary read their state from the URL (?view, ?month,
-// ?date, ?dish, ?slot) so a sync-triggered invalidateAll() refetches exactly
+// The calendar and food diary read their state from the URL (?view, ?span,
+// ?month, ?date, ?dish, ?slot) so a sync-triggered invalidateAll() refetches exactly
 // what is on screen.
 
 import {
 	TIMELINE_PAGE_SIZE,
+	addDaysIso,
 	buildMonthGrid,
 	gridRange,
 	isMealSlot,
@@ -19,6 +20,7 @@ import { listMeals, type DishOption, type MealLog, type MealPage } from '$lib/se
 import type { PageServerLoad } from './$types';
 
 export type CalendarView = 'calendar' | 'diary';
+export type CalendarSpan = 'month' | 'week';
 
 function monthOf(param: string | null, fallback: string): { year: number; month: number } {
 	const value = param && /^\d{4}-\d{2}$/.test(param) ? param : fallback.slice(0, 7);
@@ -31,6 +33,7 @@ function monthOf(param: string | null, fallback: string): { year: number; month:
 export const load: PageServerLoad = async ({ platform, locals, url }) => {
 	const params = url.searchParams;
 	const view: CalendarView = params.get('view') === 'diary' ? 'diary' : 'calendar';
+	const span: CalendarSpan = params.get('span') === 'week' ? 'week' : 'month';
 	const dateParam = params.get('date');
 	const today = todayIso();
 	const selectedDate = isValidMealDate(dateParam) ? dateParam : today;
@@ -46,6 +49,7 @@ export const load: PageServerLoad = async ({ platform, locals, url }) => {
 		available: db !== null,
 		today,
 		view,
+		span,
 		selectedDate,
 		month,
 		filters,
@@ -59,7 +63,12 @@ export const load: PageServerLoad = async ({ platform, locals, url }) => {
 
 	const household = await getHousehold(db, householdId);
 	const weekStart: WeekStart = household?.weekStart ?? 'mon';
-	const range = gridRange(buildMonthGrid(month.year, month.month, weekStart));
+	// Six days either side covers the selected day's week whichever day it starts
+	// on, so a week spanning two months (or years) always has all its meals.
+	const range =
+		span === 'week'
+			? { from: addDaysIso(selectedDate, -6), to: addDaysIso(selectedDate, 6) }
+			: gridRange(buildMonthGrid(month.year, month.month, weekStart));
 
 	const [page, dishes, timeline] = await Promise.all([
 		listMeals(db, householdId, { mode: 'range', ...range }),

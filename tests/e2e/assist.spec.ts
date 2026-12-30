@@ -219,3 +219,43 @@ test('reads the photos only when asked, once per set of photos', async ({ page }
 	]);
 	await expect(sheet.getByRole('img', { name: `${name} on its plate` })).toBeVisible();
 });
+
+test('imports a recipe from a link, falling back to its pasted caption', async ({ page }) => {
+	const name = `Lemon dal ${token()}`;
+	const url = 'https://www.instagram.com/reel/abc/';
+	const bodies: unknown[] = [];
+	await page.route('**/api/recipes/import', (route) => {
+		const body = route.request().postDataJSON();
+		bodies.push(body);
+		return route.fulfill({
+			json: body.url
+				? { ok: false, needsCaption: true, platform: 'instagram', reason: 'Paste the caption.' }
+				: {
+						ok: true,
+						recipe: {
+							name,
+							ingredients: ['red lentils'],
+							ingredientLines: ['1 cup red lentils'],
+							steps: ['Simmer the lentils.'],
+							mealType: 'dinner',
+							cuisines: ['Indian'],
+							notes: '',
+							sourceUrl: url
+						}
+					}
+		});
+	});
+	const form = await openAddDish(page);
+	await form.getByLabel('Import from URL').fill(url);
+	await form.getByRole('button', { name: 'Import', exact: true }).click();
+	await expect(form.getByText('Paste the caption.', { exact: true })).toBeVisible();
+	await form.getByLabel('Caption or recipe text').fill('Lemon dal caption');
+	await form.getByRole('button', { name: 'Parse recipe' }).click();
+
+	await expect(form.getByLabel('Name', { exact: true })).toHaveValue(name);
+	await expect(form.getByLabel('Label', { exact: true })).toHaveValue('Dinner');
+	await expect(form.getByRole('button', { name: 'Remove red lentils' })).toBeVisible();
+	await expect(form.getByLabel('Step 1', { exact: true })).toHaveValue('Simmer the lentils.');
+	await expect(form.getByLabel('Link 1 address')).toHaveValue(url);
+	expect(bodies).toEqual([{ url }, { text: 'Lemon dal caption', sourceUrl: url }]);
+});

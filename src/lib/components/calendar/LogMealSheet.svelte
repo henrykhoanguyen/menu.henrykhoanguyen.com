@@ -15,6 +15,7 @@
 	import { compressImage } from '$lib/client/image';
 	import CeramicPlate from '$lib/components/CeramicPlate.svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
+	import { cookStamp } from '$lib/menu';
 	import type { Photo } from '$lib/server/dishes';
 	import type { DishOption, MealLog } from '$lib/server/meals';
 
@@ -91,9 +92,6 @@
 	function close() {
 		dialog.close();
 	}
-
-	const cooked = (n: number) =>
-		n === 0 ? 'Not cooked yet' : n === 1 ? 'Cooked once' : `Cooked ${n} times`;
 
 	async function pickPhotos(event: Event) {
 		const input = event.currentTarget as HTMLInputElement;
@@ -353,7 +351,7 @@
 							<span class="min-w-0 flex-1">
 								<span class="block truncate font-display text-base text-ink">{dish.name}</span>
 								<span class="block text-xs text-muted">
-									{dish.label ? `${dish.label} · ` : ''}{cooked(dish.cookCount)}
+									{dish.label ? `${dish.label} · ` : ''}{cookStamp(dish.cookCount, null)}
 								</span>
 							</span>
 						</label>

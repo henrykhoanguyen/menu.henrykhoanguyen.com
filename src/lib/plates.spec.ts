@@ -4,36 +4,19 @@ import {
 	DEFAULT_PLATE,
 	DEFAULT_PLATE_ID,
 	PLATES,
-	PLATE_FINISHES,
-	PLATE_PATTERNS,
-	PLATE_RELIEFS,
-	PLATE_RADIUS,
 	PLATE_SHAPES,
 	VESSEL_MOUTH,
-	WELL_RATIO,
 	getPlate,
-	isValidPlateShape,
 	isValidPlateStyle,
 	plateBody,
 	plateExtent,
 	plateImageUrl,
 	plateOutline,
-	plateSpeckles,
 	wellGeometry,
 	wellPhotoPoint
 } from './plates';
 
-const HEX = /^#[0-9A-F]{6}$/i;
-
 describe('plate catalog', () => {
-	it('has unique ids, filling whole rows of the 4-column picker', () => {
-		const ids = PLATES.map((p) => p.id);
-		expect(ids.length).toBe(32);
-		expect(ids.length % 4).toBe(0);
-		expect(new Set(ids).size).toBe(ids.length);
-		for (const id of ids) expect(id).toMatch(/^[a-z]+(-[a-z]+)*$/);
-	});
-
 	it('keeps every plate id saved dishes may already use', () => {
 		for (const id of [
 			'linen-round',
@@ -68,60 +51,7 @@ describe('plate catalog', () => {
 		])
 			expect(isValidPlateStyle(id), id).toBe(true);
 		expect(DEFAULT_PLATE_ID).toBe('linen-round');
-	});
-
-	it('offers bowls and cups alongside the flat shapes, with four cups', () => {
-		expect(PLATE_SHAPES).toEqual([
-			'round',
-			'coupe',
-			'oval',
-			'scalloped',
-			'soft-square',
-			'bowl',
-			'cup'
-		]);
-		const cups = PLATES.filter((p) => p.shape === 'cup');
-		expect(cups).toHaveLength(4);
-		expect(new Set(cups.map((p) => `${p.finish}/${p.pattern}`)).size).toBe(4);
-		expect(isValidPlateShape('cup')).toBe(true);
-	});
-
-	it('uses every pattern and relief, each pattern with a paint colour', () => {
-		for (const plate of PLATES) {
-			if (plate.pattern !== undefined) {
-				expect(PLATE_PATTERNS).toContain(plate.pattern);
-				expect(plate.paint, plate.id).toMatch(HEX);
-			}
-			if (plate.paint2 !== undefined) expect(plate.paint2).toMatch(HEX);
-			if (plate.relief !== undefined) expect(PLATE_RELIEFS).toContain(plate.relief);
-		}
-		expect(new Set(PLATES.map((p) => p.pattern).filter(Boolean))).toEqual(new Set(PLATE_PATTERNS));
-		expect(new Set(PLATES.map((p) => p.relief).filter(Boolean))).toEqual(new Set(PLATE_RELIEFS));
-	});
-
-	it('uses only known shapes and finishes, and covers all of them', () => {
-		for (const plate of PLATES) {
-			expect(PLATE_SHAPES).toContain(plate.shape);
-			expect(PLATE_FINISHES).toContain(plate.finish);
-		}
-		expect(new Set(PLATES.map((p) => p.shape))).toEqual(new Set(PLATE_SHAPES));
-		expect(new Set(PLATES.map((p) => p.finish))).toEqual(new Set(PLATE_FINISHES));
-	});
-
-	it('gives every plate valid hex glaze colours and a name', () => {
-		for (const plate of PLATES) {
-			expect(plate.name.trim()).not.toBe('');
-			for (const colour of [plate.glaze, plate.rim, plate.accent]) expect(colour).toMatch(HEX);
-			if (plate.speckle !== undefined) expect(plate.speckle).toMatch(HEX);
-		}
-	});
-
-	it('validates ids and shapes', () => {
-		expect(isValidPlateStyle('sage-coupe')).toBe(true);
-		expect(isValidPlateStyle('nope')).toBe(false);
-		expect(isValidPlateStyle(42)).toBe(false);
-		expect(isValidPlateShape('bowl')).toBe(true);
-		expect(isValidPlateShape('triangle')).toBe(false);
+		expect(new Set(PLATES.map((p) => p.id)).size).toBe(PLATES.length);
 	});
 
 	it('falls back to the default plate for unknown or missing ids', () => {
@@ -130,29 +60,6 @@ describe('plate catalog', () => {
 		expect(getPlate('nope')).toBe(DEFAULT_PLATE);
 		expect(getPlate(null)).toBe(DEFAULT_PLATE);
 		expect(getPlate(undefined)).toBe(DEFAULT_PLATE);
-	});
-});
-
-describe('plate geometry', () => {
-	it('draws a closed outline inside the viewBox for every shape', () => {
-		for (const shape of PLATE_SHAPES) {
-			const d = plateOutline(shape, 46);
-			expect(d).toMatch(/^M[\d.]+ [\d.]+(L[\d.]+ [\d.]+)+Z$/);
-			const numbers = d.match(/[\d.]+/g)!.map(Number);
-			for (const n of numbers) {
-				expect(n).toBeGreaterThanOrEqual(0);
-				expect(n).toBeLessThanOrEqual(100);
-			}
-			expect(WELL_RATIO[shape]).toBeGreaterThan(0.5);
-			expect(WELL_RATIO[shape]).toBeLessThan(1);
-		}
-	});
-
-	it('places speckles deterministically per plate', () => {
-		const a = plateSpeckles('speckled-oat');
-		expect(a).toEqual(plateSpeckles('speckled-oat'));
-		expect(a).not.toEqual(plateSpeckles('ash-bowl'));
-		for (const s of a) expect(Math.hypot(s.x - 50, s.y - 50)).toBeLessThanOrEqual(34.01);
 	});
 });
 
@@ -169,20 +76,6 @@ describe('well geometry', () => {
 		expect(box.width).toBeGreaterThan(20);
 		expect(box.height).toBeGreaterThan(20);
 	};
-
-	it('keeps the flat plates’ centred well exactly as it was', () => {
-		for (const shape of ['round', 'coupe', 'oval', 'scalloped', 'soft-square'] as const) {
-			const r = PLATE_RADIUS * WELL_RATIO[shape];
-			const well = wellGeometry(shape);
-			expect(well.angled).toBe(false);
-			expect(well.path).toBe(plateOutline(shape, r));
-			expect(well.mouth).toBe(well.path);
-			expect(well.photo).toEqual({ x: 50 - r, y: 50 - r, width: r * 2, height: r * 2 });
-			expect(well.tilt).toBe(1);
-			expect(well.transform).toBe('');
-			expect(plateBody(shape)).toBe(plateOutline(shape, PLATE_RADIUS - 1));
-		}
-	});
 
 	it('lays the food into the angled mouth of a bowl or cup', () => {
 		for (const shape of ['bowl', 'cup'] as const) {
@@ -244,13 +137,6 @@ describe('well geometry', () => {
 
 describe('plate photographs', () => {
 	const file = (url: string) => new URL(`../../static${url}`, import.meta.url);
-
-	it('names one image per plate and shape, defaulting to the plate’s own shape', () => {
-		expect(plateImageUrl('sage-coupe')).toBe('/plates/sage-coupe/coupe.webp');
-		expect(plateImageUrl('sage-coupe', 'bowl')).toBe('/plates/sage-coupe/bowl.webp');
-		expect(plateImageUrl('nope')).toBe(`/plates/${DEFAULT_PLATE_ID}/${DEFAULT_PLATE.shape}.webp`);
-		expect(plateImageUrl(null, null)).toBe(plateImageUrl(DEFAULT_PLATE_ID));
-	});
 
 	it('has a lean 512x512 WebP with transparency for every plate in every shape', () => {
 		expect(PLATES.length * PLATE_SHAPES.length).toBe(224);

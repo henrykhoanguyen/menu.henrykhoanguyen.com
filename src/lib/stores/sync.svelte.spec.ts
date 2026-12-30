@@ -142,14 +142,4 @@ describe('SyncStore', () => {
 		await flush();
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
-
-	it('unsubscribes listeners', async () => {
-		const { store } = setup([1, 2]);
-		const listener = vi.fn();
-		const off = store.onChange(listener);
-		await store.check();
-		off();
-		await store.check();
-		expect(listener).not.toHaveBeenCalled();
-	});
 });

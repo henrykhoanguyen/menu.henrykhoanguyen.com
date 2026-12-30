@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import config from '../svelte.config.js';
 import { SECURITY_HEADERS, handle, secure } from './hooks.server';
-import { CSP_DIRECTIVES, serializeCsp } from './lib/csp.js';
+import { ORT_WASM_PATHS } from './lib/client/cutout-model';
+import { serializeCsp } from './lib/csp.js';
 import { createEvent } from './lib/server/testing';
 
 const html = (headers: HeadersInit = {}) =>
@@ -106,24 +106,15 @@ describe('the Content Security Policy', () => {
 			?.split(' ')
 			.slice(1);
 
-	it('is what SvelteKit renders pages with', () => {
-		expect(config.kit?.csp?.mode).toBe('auto');
-		expect(config.kit?.csp?.directives).toBe(CSP_DIRECTIVES);
-	});
-
-	it('lets the cutout worker load ONNX Runtime and its model', () => {
-		expect(directive('script-src')).toEqual([
-			"'self'",
-			"'wasm-unsafe-eval'",
-			'https://cdn.jsdelivr.net'
-		]);
+	it('lets the cutout worker load its model and ONNX Runtime, not all of jsDelivr', () => {
+		expect(directive('script-src')).toEqual(["'self'", "'wasm-unsafe-eval'", ORT_WASM_PATHS]);
 		expect(directive('worker-src')).toEqual(["'self'", 'blob:']);
 		// Hugging Face /resolve/ redirects to its *.hf.co CDNs.
 		expect(directive('connect-src')).toEqual([
 			"'self'",
 			'https://huggingface.co',
 			'https://*.hf.co',
-			'https://cdn.jsdelivr.net'
+			ORT_WASM_PATHS
 		]);
 	});
 

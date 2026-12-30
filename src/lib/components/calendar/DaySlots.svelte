@@ -8,14 +8,18 @@
 	let {
 		date,
 		today,
+		maxDate,
 		meals,
 		canPlan,
 		onlog,
 		onedit,
-		ondelete
+		ondelete,
+		onrepeat
 	}: {
 		date: string;
 		today: string;
+		/** The last plannable date (today + 6 months). */
+		maxDate: string;
 		/** Meals on `date`, in slot order. */
 		meals: MealLog[];
 		/** False when the date is beyond the 6-month window. */
@@ -23,6 +27,8 @@
 		onlog: (slot: MealSlot) => void;
 		onedit: (meal: MealLog) => void;
 		ondelete: (meal: MealLog) => Promise<void>;
+		/** Copies a meal to a day and slot; resolves to an error message or null. */
+		onrepeat: (meal: MealLog, date: string, slot: MealSlot) => Promise<string | null>;
 	} = $props();
 
 	const bySlot = $derived(
@@ -82,7 +88,7 @@
 				{#if bySlot[slot].length}
 					<div class="divide-y divide-line border-t border-line">
 						{#each bySlot[slot] as meal (meal.id)}
-							<MealEntry {meal} {onedit} {ondelete} />
+							<MealEntry {meal} {today} {maxDate} {onedit} {ondelete} {onrepeat} />
 						{/each}
 					</div>
 				{/if}

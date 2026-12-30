@@ -6,7 +6,7 @@
 export const MODEL_URL =
 	'https://huggingface.co/BritishWerewolf/U-2-Netp/resolve/7112208dbac3a3642496c8d54e2f0f9bb3dc1dc8/onnx/model.onnx';
 export const MODEL_SHA256 = '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8';
-export const MODEL_BYTES = 4_574_861;
+const MODEL_BYTES = 4_574_861;
 /** The model sees, and answers, a square this many pixels a side. */
 export const MODEL_EDGE = 320;
 /** Cache Storage for the verified model; the service worker keeps `menu-cutout-*`. */
@@ -57,7 +57,7 @@ export type WorkerReply =
 /** Page → worker: RGBA pixels of the photo, already letterboxed to a MODEL_EDGE square. */
 export type WorkerRequest = { rgba: ArrayBuffer };
 
-export async function sha256Hex(bytes: BufferSource): Promise<string> {
+async function sha256Hex(bytes: BufferSource): Promise<string> {
 	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 	return Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('');
 }

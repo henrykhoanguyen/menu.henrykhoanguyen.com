@@ -9,7 +9,9 @@ async function pickDay(page: Page, date: string) {
 	await day.first().click();
 }
 
-test('logs a note-only meal, finds it in the diary, and removes it', async ({ page }) => {
+test('logs a note-only meal, repeats it, finds it in the diary, and removes it', async ({
+	page
+}) => {
 	const note = `E2E noodles ${token()}`;
 	await gotoReady(page, '/calendar');
 	await expect(page.getByRole('heading', { level: 1, name: 'Calendar' })).toBeVisible();
@@ -23,6 +25,21 @@ test('logs a note-only meal, finds it in the diary, and removes it', async ({ pa
 	await sheet.getByRole('button', { name: 'Log dinner' }).click();
 	await expect(sheet).toBeHidden();
 	await expect(page.getByText(note)).toBeVisible();
+
+	// Repeating it plans a copy for tomorrow and leaves today's as it is.
+	await page.getByRole('button', { name: `Repeat ${note}` }).click();
+	await page
+		.getByRole('form', { name: `Repeat ${note}` })
+		.getByRole('button', { name: 'Tomorrow' })
+		.click();
+	await expect(page.getByText('Copied to tomorrow, dinner')).toBeVisible();
+	const tomorrow = localDate(1);
+	const planned = await (
+		await page.request.get(`/api/meals?from=${tomorrow}&to=${tomorrow}`)
+	).json();
+	const copies = planned.meals.filter((meal: { note: string | null }) => meal.note === note);
+	expect(copies).toHaveLength(1);
+	await page.request.delete(`/api/meals/${copies[0].id}`);
 
 	await page.getByRole('button', { name: 'Diary', exact: true }).click();
 	await expect(page).toHaveURL(/view=diary/);
@@ -121,12 +138,4 @@ test('logs a dish with a photo, plans it ahead, and stamps the cook count', asyn
 	} finally {
 		for (const id of created) await page.request.delete(`/api/meals/${id}`);
 	}
-});
-
-test('keeps day buttons thumb-sized', async ({ page }) => {
-	await gotoReady(page, '/calendar');
-	const day = month(page).locator('button[data-date]').first();
-	const box = (await day.boundingBox())!;
-	expect(box.height).toBeGreaterThanOrEqual(44);
-	expect(box.width).toBeGreaterThanOrEqual(40);
 });

@@ -5,12 +5,14 @@
 // household_id, which comes from the session, never from the request.
 
 import type { Cookies } from '@sveltejs/kit';
+import { collapse } from '$lib/text';
+import { readTextCapped } from './body';
 import { generateToken, hashPassword, sha256Hex, verifyPassword } from './crypto';
 
 export const SESSION_COOKIE = 'menu_session';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const MIN_PASSWORD_LENGTH = 8;
+const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 512;
 
 export type SessionUser = NonNullable<App.Locals['user']>;
@@ -58,7 +60,7 @@ const INVALID_IDENTIFIER =
 
 function cleanName(value: unknown, max = 80): string | null {
 	if (typeof value !== 'string') return null;
-	const name = value.trim().replace(/\s+/g, ' ');
+	const name = collapse(value);
 	return name.length >= 1 && name.length <= max ? name : null;
 }
 
@@ -71,10 +73,13 @@ function checkPassword(value: unknown): string | null {
 	return null;
 }
 
-/** Parses a JSON object body; anything else becomes an empty object. */
+/** Far above any real JSON body, a dish with full notes, steps and links included. */
+const MAX_JSON_BYTES = 256 * 1024;
+
+/** Parses a JSON object body; anything else, or anything oversized, becomes an empty object. */
 export async function readJsonBody(request: Request): Promise<Record<string, unknown>> {
 	try {
-		const body: unknown = await request.json();
+		const body: unknown = JSON.parse((await readTextCapped(request, MAX_JSON_BYTES)) ?? '');
 		return body && typeof body === 'object' && !Array.isArray(body)
 			? (body as Record<string, unknown>)
 			: {};

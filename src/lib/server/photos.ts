@@ -3,17 +3,27 @@
 // dish or meal. Keys are households/<householdId>/<kind>/<photoId>.<ext>, and
 // every read goes through D1 first so one household can never reach another's.
 
+import { MAX_MEAL_PHOTOS } from '$lib/calendar';
+import { MENU_LIMITS } from '$lib/menu';
 import { fail, ok, type Result, type SessionUser } from './auth';
-import { PHOTO_COLUMNS, toPhoto, type Photo, type PhotoRow } from './dishes';
+import { readFormCapped } from './body';
+import {
+	PHOTO_COLUMNS,
+	dishInHousehold,
+	dishNotFound,
+	toPhoto,
+	type Photo,
+	type PhotoRow
+} from './dishes';
+import { mealNotFound } from './meals';
+import { deleteObjects } from './r2';
 import { bumpHouseholdSyncVersion } from './sync';
 
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-export const MAX_STEP_PHOTOS = 5;
-export const MAX_MEAL_PHOTOS = 5;
 /** Multipart framing on top of the file; anything bigger is refused unread. */
 const MULTIPART_OVERHEAD = 64 * 1024;
 
-export const PHOTO_KINDS = ['dish_cover', 'dish_step', 'meal'] as const;
+const PHOTO_KINDS = ['dish_cover', 'dish_step', 'meal'] as const;
 export type PhotoKind = (typeof PHOTO_KINDS)[number];
 
 export type ImageType = { mimeType: 'image/webp' | 'image/jpeg' | 'image/png'; ext: string };
@@ -88,12 +98,14 @@ export async function parseUpload(request: Request): Promise<Result<UploadInput>
 	if (declared > MAX_PHOTO_BYTES + MULTIPART_OVERHEAD) {
 		return fail(413, 'Photos must be 5 MB or smaller.');
 	}
-	let form: FormData;
+	let form: FormData | null;
 	try {
-		form = await request.formData();
+		// Content-Length may be missing or wrong, so the stream itself is capped too.
+		form = await readFormCapped(request, MAX_PHOTO_BYTES + MULTIPART_OVERHEAD);
 	} catch {
 		return fail(400, 'That upload could not be read.');
 	}
+	if (!form) return fail(413, 'Photos must be 5 MB or smaller.');
 
 	const kind = form.get('kind');
 	if (typeof kind !== 'string' || !(PHOTO_KINDS as readonly string[]).includes(kind)) {
@@ -134,17 +146,8 @@ export async function parseUpload(request: Request): Promise<Result<UploadInput>
 	});
 }
 
-export const photoKey = (householdId: string, kind: PhotoKind, id: string, ext: string) =>
+const photoKey = (householdId: string, kind: PhotoKind, id: string, ext: string) =>
 	`households/${householdId}/${kind}/${id}.${ext}`;
-
-async function bestEffortDelete(bucket: R2Bucket, keys: string[]) {
-	if (!keys.length) return;
-	try {
-		await bucket.delete(keys);
-	} catch (err) {
-		console.error('R2 delete failed', keys, err);
-	}
-}
 
 type PhotoCap = { count: string; targetId: string | null; max: number; message: string };
 
@@ -162,8 +165,8 @@ function photoCap(input: UploadInput): PhotoCap | null {
 		return {
 			count: "count(*) AS n FROM photos WHERE dish_id = ? AND kind = 'dish_step'",
 			targetId: input.dishId,
-			max: MAX_STEP_PHOTOS,
-			message: `A recipe can have up to ${MAX_STEP_PHOTOS} step photos.`
+			max: MENU_LIMITS.stepPhotos,
+			message: `A recipe can have up to ${MENU_LIMITS.stepPhotos} step photos.`
 		};
 	}
 	return null;
@@ -181,24 +184,13 @@ export async function savePhoto(
 	const householdId = user.householdId;
 
 	// The target must exist in this household; 404 either way so ids don't leak.
-	const owner =
-		input.kind === 'meal'
-			? await db
-					.prepare('SELECT id FROM meal_logs WHERE id = ? AND household_id = ?')
-					.bind(input.mealLogId, householdId)
-					.first()
-			: await db
-					.prepare('SELECT id FROM dishes WHERE id = ? AND household_id = ?')
-					.bind(input.dishId, householdId)
-					.first();
-	if (!owner) {
-		return fail(
-			404,
-			input.kind === 'meal'
-				? 'That meal is not in your calendar.'
-				: 'That dish is not on your menu.'
-		);
-	}
+	if (input.kind === 'meal') {
+		const meal = await db
+			.prepare('SELECT id FROM meal_logs WHERE id = ? AND household_id = ?')
+			.bind(input.mealLogId, householdId)
+			.first();
+		if (!meal) return mealNotFound();
+	} else if (!(await dishInHousehold(db, householdId, input.dishId))) return dishNotFound();
 
 	const cap = photoCap(input);
 	let existing = 0;
@@ -211,8 +203,10 @@ export async function savePhoto(
 		input.kind === 'dish_cover'
 			? (
 					await db
-						.prepare("SELECT id, r2_key FROM photos WHERE dish_id = ? AND kind = 'dish_cover'")
-						.bind(input.dishId)
+						.prepare(
+							"SELECT id, r2_key FROM photos WHERE dish_id = ? AND household_id = ? AND kind = 'dish_cover'"
+						)
+						.bind(input.dishId, householdId)
 						.all<{ id: string; r2_key: string }>()
 				).results
 			: [];
@@ -251,8 +245,10 @@ export async function savePhoto(
 	if (input.kind === 'dish_cover') {
 		statements.push(
 			db
-				.prepare("DELETE FROM photos WHERE dish_id = ? AND kind = 'dish_cover' AND id != ?")
-				.bind(input.dishId, id),
+				.prepare(
+					"DELETE FROM photos WHERE dish_id = ? AND household_id = ? AND kind = 'dish_cover' AND id != ?"
+				)
+				.bind(input.dishId, householdId, id),
 			db
 				.prepare(
 					'UPDATE dishes SET cover_photo_id = ?, updated_at = ? WHERE id = ? AND household_id = ?'
@@ -266,16 +262,16 @@ export async function savePhoto(
 		const [result] = await db.batch(statements);
 		inserted = result.meta.changes;
 	} catch (err) {
-		await bestEffortDelete(bucket, [key]);
+		await deleteObjects(bucket, [key]);
 		throw err;
 	}
 	if (!inserted) {
-		await bestEffortDelete(bucket, [key]);
+		await deleteObjects(bucket, [key]);
 		return fail(400, cap?.message ?? 'That photo could not be saved.');
 	}
 
 	await bumpHouseholdSyncVersion(db, householdId);
-	await bestEffortDelete(
+	await deleteObjects(
 		bucket,
 		oldCovers.map((cover) => cover.r2_key)
 	);
@@ -334,6 +330,6 @@ export async function deletePhoto(
 		db.prepare('DELETE FROM photos WHERE id = ? AND household_id = ?').bind(photoId, householdId)
 	]);
 	await bumpHouseholdSyncVersion(db, householdId);
-	if (bucket) await bestEffortDelete(bucket, [row.r2_key]);
+	await deleteObjects(bucket, [row.r2_key]);
 	return ok({ deleted: true });
 }

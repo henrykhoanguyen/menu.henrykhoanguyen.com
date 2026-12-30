@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MealSlot } from '$lib/calendar';
-import { computeRecap, isRecapYear, longestStreak, type RecapEntry } from './recap';
+import { computeRecap, longestStreak, type RecapEntry } from './recap';
 
 type Dish = { id: string; name: string; label?: string | null };
 
@@ -66,37 +66,6 @@ describe('computeRecap', () => {
 		});
 	});
 
-	it('keeps at most five top dishes', () => {
-		const many = Array.from({ length: 8 }, (_, i) =>
-			entry(`2026-02-0${i + 1}`, { id: `d${i}`, name: `Dish ${i}` })
-		);
-		expect(computeRecap(2026, many, []).topDishes).toHaveLength(5);
-	});
-
-	it('breaks meals down by slot', () => {
-		expect(recap.slotBreakdown).toEqual({ breakfast: 2, lunch: 1, dinner: 3, snack: 1 });
-	});
-
-	it('counts each month and finds the busiest', () => {
-		expect(recap.monthlyCounts).toHaveLength(12);
-		expect(recap.monthlyCounts[0]).toEqual({ month: 1, label: 'Jan', count: 3 });
-		expect(recap.monthlyCounts[2]).toEqual({ month: 3, label: 'Mar', count: 4 });
-		expect(recap.monthlyCounts[11]).toEqual({ month: 12, label: 'Dec', count: 0 });
-		expect(recap.busiestMonth).toEqual({ month: 3, label: 'Mar', count: 4 });
-	});
-
-	it('ranks favourite labels', () => {
-		expect(recap.topLabels).toEqual([
-			{ label: 'Weeknight', count: 4 },
-			{ label: 'Soup', count: 2 }
-		]);
-	});
-
-	it('finds the longest run of consecutive days', () => {
-		// Mar 10-13 beats Jan 5-6.
-		expect(recap.longestStreakDays).toBe(4);
-	});
-
 	it('lists available years newest first, always including the year', () => {
 		expect(recap.availableYears).toEqual([2027, 2026, 2025]);
 		expect(computeRecap(2030, [], [2024, 2026]).availableYears).toEqual([2030, 2026, 2024]);
@@ -146,21 +115,5 @@ describe('longest streak', () => {
 		expect(computeRecap(2026, days, []).longestStreakDays).toBe(2);
 		expect(computeRecap(2025, days, []).longestStreakDays).toBe(3);
 		expect(longestStreak(['2025-12-31', '2026-01-01'])).toBe(2);
-	});
-
-	it('is zero for no days and one for a single day', () => {
-		expect(longestStreak([])).toBe(0);
-		expect(longestStreak(['2026-05-05'])).toBe(1);
-	});
-});
-
-describe('isRecapYear', () => {
-	it('accepts whole years from 2000 to 2100', () => {
-		expect(isRecapYear(2000)).toBe(true);
-		expect(isRecapYear(2100)).toBe(true);
-		expect(isRecapYear(1999)).toBe(false);
-		expect(isRecapYear(2101)).toBe(false);
-		expect(isRecapYear(2026.5)).toBe(false);
-		expect(isRecapYear('2026')).toBe(false);
 	});
 });

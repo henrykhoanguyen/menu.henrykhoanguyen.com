@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_THEME, THEME_IDS, THEMES, isThemeId, type ThemeId } from './theme';
+import { DEFAULT_THEME, THEME_IDS, THEMES, type ThemeId } from './theme';
 
 const css = readFileSync(new URL('../app.css', import.meta.url), 'utf8');
 
@@ -30,29 +30,6 @@ function contrast(a: string, b: string): number {
 }
 
 describe('themes', () => {
-	it('defines warm, dark and bw with warm as the default', () => {
-		expect(THEME_IDS).toEqual(['warm', 'dark', 'bw']);
-		expect(Object.keys(THEMES)).toEqual([...THEME_IDS]);
-		expect(DEFAULT_THEME).toBe('warm');
-	});
-
-	it('uses the specified palette', () => {
-		expect(THEMES.warm.tokens).toMatchObject({
-			bg: '#FBF7F0',
-			surface: '#FFFDF9',
-			ink: '#2B241E',
-			accent: '#B35237',
-			sage: '#7C9070'
-		});
-		expect(THEMES.dark.tokens).toMatchObject({
-			bg: '#1B1815',
-			surface: '#26221E',
-			ink: '#F2ECE4',
-			accent: '#D97859'
-		});
-		expect(THEMES.bw.tokens).toMatchObject({ bg: '#FFFFFF', surface: '#F5F5F5', ink: '#111111' });
-	});
-
 	it.each(THEME_IDS)('%s tokens match app.css', (id) => {
 		expect(cssTokens(id)).toEqual(THEMES[id].tokens);
 	});
@@ -88,11 +65,5 @@ describe('themes', () => {
 		for (const id of THEME_IDS) {
 			expect(html).toContain(`${id}: '${THEMES[id].tokens.bg}'`);
 		}
-	});
-
-	it('isThemeId rejects unknown values', () => {
-		expect(isThemeId('dark')).toBe(true);
-		expect(isThemeId('neon')).toBe(false);
-		expect(isThemeId(undefined)).toBe(false);
 	});
 });

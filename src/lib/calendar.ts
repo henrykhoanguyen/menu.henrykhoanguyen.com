@@ -13,11 +13,15 @@ export const SLOT_LABELS: Record<MealSlot, string> = {
 	snack: 'Snack'
 };
 
-export const WEEK_STARTS = ['mon', 'sun'] as const;
-export type WeekStart = (typeof WEEK_STARTS)[number];
+// prettier-ignore
+export const MONTH_LABELS = [
+	'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+] as const;
+
+export type WeekStart = 'mon' | 'sun';
 
 /** Meals can be planned this many calendar months ahead of today. */
-export const MAX_LOOKAHEAD_MONTHS = 6;
+const MAX_LOOKAHEAD_MONTHS = 6;
 export const MAX_MEAL_PHOTOS = 5;
 /** Diary entries per page. */
 export const TIMELINE_PAGE_SIZE = 30;
@@ -31,10 +35,10 @@ export const isWeekStart = (value: unknown): value is WeekStart =>
 const pad = (n: number, width = 2) => String(n).padStart(width, '0');
 
 /** 'YYYY-MM-DD' from calendar parts; `month` is 1-12. */
-export const toIso = (year: number, month: number, day: number) =>
+const toIso = (year: number, month: number, day: number) =>
 	`${pad(year, 4)}-${pad(month)}-${pad(day)}`;
 
-export function daysInMonth(year: number, month: number): number {
+function daysInMonth(year: number, month: number): number {
 	return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
@@ -85,13 +89,31 @@ export function isWithinPlanWindow(mealDate: string, now: Date = new Date()): bo
 }
 
 /** 0 = Sunday ... 6 = Saturday. */
-export function weekdayOf(date: string): number {
+function weekdayOf(date: string): number {
 	const parts = parseIso(date);
 	if (!parts) throw new RangeError(`Not a date: ${date}`);
 	return new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay();
 }
 
+/** How many days `date` falls after the first day of its week. */
+const weekOffset = (date: string, weekStart: WeekStart) =>
+	(weekdayOf(date) - (weekStart === 'mon' ? 1 : 0) + 7) % 7;
+
 export type DayCell = { date: string; day: number; inMonth: boolean; isToday: boolean };
+
+/** `count` days from `start`; `inMonth` marks those in the same month as `anchor`. */
+function dayCells(start: string, count: number, anchor: string, today: string): DayCell[] {
+	const month = anchor.slice(0, 7);
+	return Array.from({ length: count }, (_, i) => {
+		const date = addDaysIso(start, i);
+		return {
+			date,
+			day: Number(date.slice(8)),
+			inMonth: date.startsWith(month),
+			isToday: date === today
+		};
+	});
+}
 
 /**
  * Whole weeks covering the month (`month` is 1-12), starting on Monday or
@@ -104,17 +126,45 @@ export function buildMonthGrid(
 	today: string = todayIso()
 ): DayCell[] {
 	const first = toIso(year, month, 1);
-	const offset = (weekdayOf(first) - (weekStart === 'mon' ? 1 : 0) + 7) % 7;
+	const offset = weekOffset(first, weekStart);
 	const rows = Math.max(5, Math.ceil((offset + daysInMonth(year, month)) / 7));
-	const start = addDaysIso(first, -offset);
-	const monthPrefix = first.slice(0, 7);
-	return Array.from({ length: rows * 7 }, (_, i) => {
-		const date = addDaysIso(start, i);
+	return dayCells(addDaysIso(first, -offset), rows * 7, first, today);
+}
+
+/** The seven days of the week containing `date`; `inMonth` is relative to `date`. */
+export function buildWeek(
+	date: string,
+	weekStart: WeekStart,
+	today: string = todayIso()
+): DayCell[] {
+	return dayCells(addDaysIso(date, -weekOffset(date, weekStart)), 7, date, today);
+}
+
+/** Adds what the calendar shows on each day: its meals, its state and its spoken label. */
+export function markCells(
+	cells: DayCell[],
+	view: {
+		mealCounts: Record<string, number>;
+		selectedDate: string;
+		maxDate: string;
+		today: string;
+	}
+) {
+	const { mealCounts, selectedDate, maxDate, today } = view;
+	return cells.map((cell) => {
+		const count = mealCounts[cell.date] ?? 0;
+		const disabled = cell.date > maxDate;
+		const label = [formatDayHeading(cell.date, today)];
+		if (cell.isToday) label.push('today');
+		if (count) label.push(`${count} ${count === 1 ? 'meal' : 'meals'}`);
+		if (disabled) label.push('too far ahead to plan');
 		return {
-			date,
-			day: Number(date.slice(8)),
-			inMonth: date.startsWith(monthPrefix),
-			isToday: date === today
+			...cell,
+			count,
+			disabled,
+			selected: cell.date === selectedDate,
+			planned: cell.date > today,
+			label: label.join(', ')
 		};
 	});
 }

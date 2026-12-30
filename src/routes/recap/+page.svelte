@@ -69,7 +69,7 @@
 			<a
 				href={yearHref(year)}
 				aria-current={year === recap.year ? 'page' : undefined}
-				data-sveltekit-noscroll
+				data-sveltekit-reset="false"
 				class={[
 					'inline-flex min-h-touch shrink-0 items-center rounded-full border px-4 text-sm transition-colors duration-150 ease-settle',
 					year === recap.year

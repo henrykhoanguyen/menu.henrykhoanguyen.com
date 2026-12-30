@@ -4,12 +4,12 @@
 	import {
 		buildMonthGrid,
 		compareMonths,
-		formatDayHeading,
 		formatMonthTitle,
-		formatShortDate,
+		markCells,
 		weekdayHeaders,
 		type WeekStart
 	} from '$lib/calendar';
+	import CalendarFrame from './CalendarFrame.svelte';
 
 	let {
 		year,
@@ -38,13 +38,12 @@
 	} = $props();
 
 	const cells = $derived(
-		buildMonthGrid(year, month, weekStart, today).map((cell) => ({
-			...cell,
-			count: mealCounts[cell.date] ?? 0,
-			disabled: cell.date > maxDate,
-			selected: cell.date === selectedDate,
-			planned: cell.date > today
-		}))
+		markCells(buildMonthGrid(year, month, weekStart, today), {
+			mealCounts,
+			selectedDate,
+			maxDate,
+			today
+		})
 	);
 	const headers = $derived(weekdayHeaders(weekStart));
 	const maxMonth = $derived<[number, number]>([
@@ -60,62 +59,18 @@
 		const index = year * 12 + (month - 1) + delta;
 		onmonth(Math.floor(index / 12), (index % 12) + 1);
 	}
-
-	function dayLabel(date: string, count: number, disabled: boolean) {
-		const parts = [formatDayHeading(date, today)];
-		if (date === today) parts.push('today');
-		if (count) parts.push(`${count} ${count === 1 ? 'meal' : 'meals'}`);
-		if (disabled) parts.push('too far ahead to plan');
-		return parts.join(', ');
-	}
 </script>
 
-<section aria-label="Month" class="rounded-card bg-surface p-3 shadow-plate sm:p-4">
-	<div class="flex items-center gap-1">
-		<button
-			type="button"
-			onclick={() => shift(-1)}
-			aria-label="Previous month"
-			class="grid size-touch place-items-center rounded-xl text-muted transition-colors duration-150 hover:text-ink"
-		>
-			<svg
-				viewBox="0 0 24 24"
-				class="size-5"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="1.8"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-			>
-				<path d="m15 5-7 7 7 7" />
-			</svg>
-		</button>
-		<h2 class="flex-1 text-center font-display text-xl text-ink" aria-live="polite">
-			{formatMonthTitle(year, month)}
-		</h2>
-		<button
-			type="button"
-			onclick={() => shift(1)}
-			disabled={atLimit}
-			aria-label={atLimit ? 'Next month (plans open 6 months ahead)' : 'Next month'}
-			class="grid size-touch place-items-center rounded-xl text-muted transition-colors duration-150 hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:text-muted"
-		>
-			<svg
-				viewBox="0 0 24 24"
-				class="size-5"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="1.8"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				aria-hidden="true"
-			>
-				<path d="m9 5 7 7-7 7" />
-			</svg>
-		</button>
-	</div>
-
+<CalendarFrame
+	span="month"
+	title={formatMonthTitle(year, month)}
+	{today}
+	{maxDate}
+	{atLimit}
+	{showingToday}
+	onshift={shift}
+	{ontoday}
+>
 	<div class="mt-2 grid grid-cols-7 text-center" role="presentation">
 		{#each headers as header (header.short)}
 			<abbr
@@ -134,7 +89,7 @@
 				onclick={() => onselect(cell.date)}
 				disabled={cell.disabled}
 				aria-pressed={cell.selected}
-				aria-label={dayLabel(cell.date, cell.count, cell.disabled)}
+				aria-label={cell.label}
 				aria-current={cell.isToday ? 'date' : undefined}
 				data-date={cell.date}
 				class={[
@@ -165,25 +120,4 @@
 			</button>
 		{/each}
 	</div>
-
-	<div class="mt-2 flex min-h-touch items-center justify-between gap-2 border-t border-line pt-2">
-		<p class="text-xs text-muted">
-			{#if atLimit}
-				Plans open through {formatShortDate(maxDate, today)}
-			{:else}
-				<span class="inline-flex items-center gap-1.5">
-					<span class="size-1.5 rounded-full bg-sage" aria-hidden="true"></span>Eaten
-					<span class="ml-2 size-1.5 rounded-full bg-accent" aria-hidden="true"></span>Planned
-				</span>
-			{/if}
-		</p>
-		<button
-			type="button"
-			onclick={ontoday}
-			disabled={showingToday}
-			class="min-h-touch rounded-xl px-3 text-sm font-medium text-ink transition-colors duration-150 hover:text-accent disabled:text-muted disabled:hover:text-muted"
-		>
-			Today
-		</button>
-	</div>
-</section>
+</CalendarFrame>

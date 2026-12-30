@@ -104,11 +104,25 @@
 		const id = picked.id;
 		if (detail?.id !== id) detail = null;
 		recipeOpen = true;
+		loadDetail(id);
+	}
+
+	function loadDetail(id: string) {
 		void getDish(id).then((result) => {
 			if (pickedId !== id) return;
 			if (result.ok) detail = result.data;
 			else if (result.status === 404) closeRecipe();
 		});
+	}
+
+	/** Logged from the recipe sheet: confirm it here too, and refresh the cook count. */
+	function onlogged(dishId: string, loggedSlot: MealSlot) {
+		if (pickedId === dishId) {
+			logged = { dishId, slot: loggedSlot };
+			logging = false;
+			loadDetail(dishId);
+		}
+		void invalidateAll();
 	}
 
 	function closeRecipe() {
@@ -402,6 +416,7 @@
 		detail = dish;
 		void invalidateAll();
 	}}
+	{onlogged}
 	ontag={(value) => {
 		closeRecipe();
 		label = '';

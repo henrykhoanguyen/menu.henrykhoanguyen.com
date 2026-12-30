@@ -275,6 +275,7 @@
 		detail = dish;
 		void invalidateAll();
 	}}
+	onlogged={() => void invalidateAll()}
 	ontag={filterByTag}
 />
 

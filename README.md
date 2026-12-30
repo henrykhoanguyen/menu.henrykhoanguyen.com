@@ -4,7 +4,7 @@ Menu-inspired recipe keeper, ceramic-plate menu, and household meal planner.
 
 ## Development
 
-Node 24 (`.nvmrc`). SvelteKit 2 + Svelte 5 + Tailwind CSS v4, deployed to
+Node 24 (`.nvmrc`). SvelteKit 3 + Svelte 5 + Tailwind CSS v4, deployed to
 Cloudflare with D1 (`DB`) and R2 (`PHOTOS`) bindings (see `wrangler.toml`).
 
 ```sh

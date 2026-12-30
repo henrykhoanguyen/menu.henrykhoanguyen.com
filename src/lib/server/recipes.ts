@@ -8,11 +8,14 @@
 // arbitrary URL.
 
 import { json } from '@sveltejs/kit';
-import { MENU_LIMITS, cleanTag } from '$lib/menu';
+import { MENU_LIMITS, cleanTag, normalizeTagList } from '$lib/menu';
+import { clampText, collapse, textList } from '$lib/text';
 import { fail, ok, type Result } from './auth';
+import { discard, mimeOf, readCapped, readTextCapped } from './body';
 import { cleanHttpUrl } from './dishes';
 import { apiError } from './http';
 import { cleanSteps } from './infer';
+import { detectImageType } from './photos';
 import { createRateLimiter, createTtlCache, tooManyRequests } from './throttle';
 
 export type RecipeSource = 'mealdb' | 'api4meal' | 'forkue' | 'textualchef';
@@ -54,6 +57,7 @@ export const RECIPE_LIMITS = {
 	imageBytes: 5 * 1024 * 1024,
 	photoTimeoutMs: 3000,
 	textBytes: 512 * 1024,
+	jsonBytes: 2 * 1024 * 1024,
 	indexTimeoutMs: 20_000,
 	indexBytes: 12 * 1024 * 1024,
 	indexTtlMs: 6 * 60 * 60_000,
@@ -62,7 +66,7 @@ export const RECIPE_LIMITS = {
 	searchWindowMs: 60_000
 } as const;
 
-export const POPULAR_DISHES = [
+const POPULAR_DISHES = [
 	'Pho',
 	'Spaghetti Carbonara',
 	'Chicken Adobo',
@@ -135,18 +139,6 @@ export function resetRecipeState(): void {
 
 // --- Small helpers ----------------------------------------------------------
 
-const collapse = (value: string) => value.trim().replace(/\s+/g, ' ');
-
-function text(value: unknown, max: number): string {
-	return typeof value === 'string' ? collapse(value).slice(0, max).trim() : '';
-}
-
-function stringList(value: unknown): string[] {
-	return Array.isArray(value)
-		? value.filter((item): item is string => typeof item === 'string')
-		: [];
-}
-
 /** Lowercase with accents dropped, so "Bánh mì" matches "banh mi". */
 const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
@@ -155,8 +147,8 @@ const words = (value: string) =>
 		.split(/[^a-z0-9]+/)
 		.filter(Boolean);
 
-/** A dish name reduced to lowercase letters and digits, for de-duplication. */
-export const normalizeName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** A dish name reduced to unaccented lowercase letters and digits, for de-duplication. */
+const normalizeName = (name: string) => words(name).join('');
 
 /** The image URL when it is https on the default port of an allowlisted host, else null. */
 export function isAllowedRecipeImageUrl(raw: string): URL | null {
@@ -191,11 +183,7 @@ function upstream(
 	});
 }
 
-/** Lets go of a body that won't be read, so the connection isn't held open. */
-async function discard(response: Response): Promise<void> {
-	await response.body?.cancel().catch(() => {});
-}
-
+/** A JSON body of at most `RECIPE_LIMITS.jsonBytes`; throws when it runs over or isn't JSON. */
 async function fetchJson(
 	fetchImpl: typeof fetch,
 	url: string,
@@ -206,7 +194,9 @@ async function fetchJson(
 		await discard(response);
 		return { status: response.status, data: null };
 	}
-	return { status: response.status, data: await response.json() };
+	const body = await readTextCapped(response, RECIPE_LIMITS.jsonBytes);
+	if (body === null) throw new Error('The recipe service sent too much data');
+	return { status: response.status, data: JSON.parse(body) };
 }
 
 /** A text body of at most `maxBytes`; `text` is null when it failed or ran over. */
@@ -222,8 +212,7 @@ async function fetchText(
 		await discard(response);
 		return { status: response.status, text: null };
 	}
-	const bytes = await readCapped(response.body, maxBytes);
-	return { status: response.status, text: bytes ? new TextDecoder().decode(bytes) : null };
+	return { status: response.status, text: await readTextCapped(response, maxBytes) };
 }
 
 /** `promise`, or `fallback` once `ms` pass without it settling. */
@@ -242,7 +231,7 @@ async function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<
 // --- Search -----------------------------------------------------------------
 
 /** Popular dishes containing `query` (all of them, up to 8, when it is empty). */
-export function popularSuggestions(query: string): string[] {
+function popularSuggestions(query: string): string[] {
 	const q = query.trim().toLowerCase();
 	return POPULAR_DISHES.filter((dish) => dish.toLowerCase().includes(q))
 		.sort((a, b) => matchRank(a, q) - matchRank(b, q))
@@ -266,14 +255,14 @@ function mealDbSummaries(data: unknown): RecipeSummary[] {
 	const out: RecipeSummary[] = [];
 	for (const meal of meals as Array<Record<string, unknown>>) {
 		const id = String(meal?.idMeal ?? '');
-		const name = text(meal?.strMeal, MENU_LIMITS.name);
-		if (!/^[0-9]{1,12}$/.test(id) || !name) continue;
+		const name = clampText(meal?.strMeal, MENU_LIMITS.name);
+		if (!NUMERIC_ID.test(id) || !name) continue;
 		out.push({
 			id: `mealdb:${id}`,
 			source: 'mealdb',
 			name,
-			category: text(meal.strCategory, MENU_LIMITS.label),
-			cuisine: text(meal.strArea, MENU_LIMITS.label),
+			category: clampText(meal.strCategory, MENU_LIMITS.label),
+			cuisine: clampText(meal.strArea, MENU_LIMITS.label),
 			proxyImageUrl: proxyImageUrl(meal.strMealThumb)
 		});
 	}
@@ -286,14 +275,14 @@ function api4MealSummaries(data: unknown): RecipeSummary[] {
 	const out: RecipeSummary[] = [];
 	for (const meal of meals as Array<Record<string, unknown>>) {
 		const id = String(meal?.id ?? '');
-		const name = text(meal?.name, MENU_LIMITS.name);
-		if (!/^[0-9]{1,12}$/.test(id) || !name) continue;
+		const name = clampText(meal?.name, MENU_LIMITS.name);
+		if (!NUMERIC_ID.test(id) || !name) continue;
 		out.push({
 			id: `api4meal:${id}`,
 			source: 'api4meal',
 			name,
-			category: text(meal.category, MENU_LIMITS.label),
-			cuisine: text(meal.country, MENU_LIMITS.label),
+			category: clampText(meal.category, MENU_LIMITS.label),
+			cuisine: clampText(meal.country, MENU_LIMITS.label),
 			proxyImageUrl: proxyImageUrl(meal.image)
 		});
 	}
@@ -306,14 +295,14 @@ function forkueSummaries(data: unknown): RecipeSummary[] {
 	const out: RecipeSummary[] = [];
 	for (const recipe of recipes as Array<Record<string, unknown>>) {
 		const id = typeof recipe?.id === 'string' ? recipe.id : '';
-		const name = text(recipe?.name, MENU_LIMITS.name);
+		const name = clampText(recipe?.name, MENU_LIMITS.name);
 		if (!SLUG.test(id) || !name) continue;
 		out.push({
 			id: `forkue:${id}`,
 			source: 'forkue',
 			name,
-			category: text(recipe.course, MENU_LIMITS.label),
-			cuisine: text(recipe.cuisine, MENU_LIMITS.label),
+			category: clampText(recipe.course, MENU_LIMITS.label),
+			cuisine: clampText(recipe.cuisine, MENU_LIMITS.label),
 			// Search results carry no picture today; the recipe card's comes with the detail.
 			proxyImageUrl: proxyImageUrl((recipe.image as { thumb?: unknown } | null)?.thumb)
 		});
@@ -327,15 +316,15 @@ function chefEntries(data: unknown): ChefEntry[] {
 	const out: ChefEntry[] = [];
 	for (const recipe of recipes as Array<Record<string, unknown>>) {
 		const id = typeof recipe?.id === 'string' ? recipe.id : '';
-		const name = text(recipe?.name, MENU_LIMITS.name);
+		const name = clampText(recipe?.name, MENU_LIMITS.name);
 		if (!SLUG.test(id) || !name) continue;
-		const cuisine = text(recipe.cuisine, MENU_LIMITS.label);
-		const main = text(recipe.mainIngredient, MENU_LIMITS.tag);
+		const cuisine = clampText(recipe.cuisine, MENU_LIMITS.label);
+		const main = clampText(recipe.mainIngredient, MENU_LIMITS.tag);
 		out.push({
 			id,
 			name,
 			cuisine,
-			course: text(recipe.course, MENU_LIMITS.label),
+			course: clampText(recipe.course, MENU_LIMITS.label),
 			haystack: words(`${name} ${cuisine} ${main}`).join(' ')
 		});
 	}
@@ -580,25 +569,15 @@ export function ingredientTag(line: string): string {
 	return tag.length <= MENU_LIMITS.tag ? tag : '';
 }
 
-function uniqueTags(names: readonly string[]): string[] {
-	const tags: string[] = [];
-	for (const name of names) {
-		const tag = cleanTag(name);
-		if (tag && tag.length <= MENU_LIMITS.tag && !tags.includes(tag)) tags.push(tag);
-		if (tags.length === MENU_LIMITS.tags) break;
-	}
-	return tags;
-}
-
 function limitedLines(lines: readonly string[]): string[] {
 	return lines
-		.map((line) => collapse(line).slice(0, MENU_LIMITS.step).trim())
+		.map((line) => clampText(line, MENU_LIMITS.step))
 		.filter(Boolean)
 		.slice(0, MENU_LIMITS.tags);
 }
 
 /** The "Ingredients:" notes block, cut at a whole line to fit the notes limit. */
-export function ingredientNotes(lines: readonly string[]): string {
+function ingredientNotes(lines: readonly string[]): string {
 	if (!lines.length) return '';
 	let notes = 'Ingredients:';
 	for (const line of lines) {
@@ -619,10 +598,11 @@ export function splitInstructions(raw: string): string[] {
 		.map(collapse)
 		.filter((line) => line && !/^step\s*\d+[.:]?$/i.test(line) && !/^\d+[.)]?$/.test(line));
 	if (parts.length === 1 && parts[0].length > 300) {
-		const sentences = parts[0].match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) ?? parts;
+		// Split, not matched: matching backtracks quadratically over text without breaks.
+		const sentences = parts[0].split(/(?<=[.!?])\s+/);
 		parts = [];
 		let current = '';
-		for (const sentence of sentences.map(collapse)) {
+		for (const sentence of sentences) {
 			if (current && current.length + sentence.length + 1 > 240) {
 				parts.push(current);
 				current = sentence;
@@ -642,15 +622,15 @@ function link(url: unknown, label: string): { url: string; label: string } | nul
 function mealDbDetail(id: string, data: unknown): RecipeDetail | null {
 	const meal = (data as { meals?: unknown } | null)?.meals;
 	const raw = Array.isArray(meal) ? (meal[0] as Record<string, unknown> | undefined) : undefined;
-	const name = text(raw?.strMeal, MENU_LIMITS.name);
+	const name = clampText(raw?.strMeal, MENU_LIMITS.name);
 	if (!raw || !name) return null;
 
 	const names: string[] = [];
 	const lines: string[] = [];
 	for (let i = 1; i <= 20; i++) {
-		const ingredient = text(raw[`strIngredient${i}`], MENU_LIMITS.step);
+		const ingredient = clampText(raw[`strIngredient${i}`], MENU_LIMITS.step);
 		if (!ingredient) continue;
-		const measure = text(raw[`strMeasure${i}`], MENU_LIMITS.step);
+		const measure = clampText(raw[`strMeasure${i}`], MENU_LIMITS.step);
 		names.push(ingredient);
 		lines.push(measure ? `${measure} ${ingredient}` : ingredient);
 	}
@@ -664,8 +644,9 @@ function mealDbDetail(id: string, data: unknown): RecipeDetail | null {
 		id: `mealdb:${id}`,
 		source: 'mealdb',
 		name,
-		label: text(raw.strArea, MENU_LIMITS.label) || text(raw.strCategory, MENU_LIMITS.label),
-		ingredients: uniqueTags(names),
+		label:
+			clampText(raw.strArea, MENU_LIMITS.label) || clampText(raw.strCategory, MENU_LIMITS.label),
+		ingredients: normalizeTagList(names),
 		ingredientLines,
 		notes: ingredientNotes(ingredientLines),
 		steps: splitInstructions(typeof raw.strInstructions === 'string' ? raw.strInstructions : ''),
@@ -676,24 +657,24 @@ function mealDbDetail(id: string, data: unknown): RecipeDetail | null {
 
 function api4MealDetail(id: string, data: unknown): RecipeDetail | null {
 	const raw = data as Record<string, unknown> | null;
-	const name = text(raw?.name, MENU_LIMITS.name);
+	const name = clampText(raw?.name, MENU_LIMITS.name);
 	if (!raw || !name) return null;
 
-	const lines = stringList(raw.ingredients);
+	const lines = textList(raw.ingredients);
 	const ingredientLines = limitedLines(lines);
-	const steps = stringList(raw.steps);
+	const steps = textList(raw.steps);
 	const source = (raw.source ?? {}) as { url?: unknown; license?: unknown };
-	const license = text(source.license, MENU_LIMITS.linkLabel);
+	const license = clampText(source.license, MENU_LIMITS.linkLabel);
 	const attribution = link(source.url, license ? `Source: ${license}` : 'Wikibooks (CC BY-SA 4.0)');
-	const country = text(raw.country, MENU_LIMITS.label);
+	const country = clampText(raw.country, MENU_LIMITS.label);
 	return {
 		id: `api4meal:${id}`,
 		source: 'api4meal',
 		name,
 		label:
 			(country && country !== 'International' ? country : '') ||
-			text(raw.category, MENU_LIMITS.label),
-		ingredients: uniqueTags(lines.map(ingredientTag)),
+			clampText(raw.category, MENU_LIMITS.label),
+		ingredients: normalizeTagList(lines.map(ingredientTag)),
 		ingredientLines,
 		notes: ingredientNotes(ingredientLines),
 		steps: cleanSteps(steps),
@@ -710,7 +691,7 @@ const METHOD_HEADING = /^(?:method|instructions|directions|steps|preparation)\b/
  * a markdown recipe, with inline markup dropped. Deeper headings (such as
  * "### For the sauce") stay inside the section.
  */
-export function markdownList(markdown: string, heading: RegExp): string[] {
+function markdownList(markdown: string, heading: RegExp): string[] {
 	const items: string[] = [];
 	let inside = false;
 	for (const raw of markdown.split(/\r?\n/)) {
@@ -734,13 +715,15 @@ export function markdownList(markdown: string, heading: RegExp): string[] {
 
 function forkueDetail(slug: string, card: unknown, markdown: string | null): RecipeDetail | null {
 	const raw = card as Record<string, unknown> | null;
-	const name = text(raw?.name, MENU_LIMITS.name);
+	const name = clampText(raw?.name, MENU_LIMITS.name);
 	if (!raw || !name) return null;
 
-	const lines = stringList(raw.ingredients);
+	const lines = textList(raw.ingredients);
 	const ingredientLines = limitedLines(lines);
 	const measured = Array.isArray(raw.measures)
-		? (raw.measures as Array<{ n?: unknown } | null>).map((item) => text(item?.n, MENU_LIMITS.tag))
+		? (raw.measures as Array<{ n?: unknown } | null>).map((item) =>
+				clampText(item?.n, MENU_LIMITS.tag)
+			)
 		: [];
 	// The card only has a picture when it may be reused, with its credit beside it.
 	const image = (raw.image ?? {}) as {
@@ -750,7 +733,7 @@ function forkueDetail(slug: string, card: unknown, markdown: string | null): Rec
 		creditUrl?: unknown;
 	};
 	const photo = proxyImageUrl(image.url) ?? proxyImageUrl(image.thumb);
-	const credit = text(image.credit, MENU_LIMITS.linkLabel);
+	const credit = clampText(image.credit, MENU_LIMITS.linkLabel);
 	const links = [
 		link(`${FORKUE}/recipe/${slug}/`, 'Forkue (CC BY 4.0)'),
 		photo ? link(image.creditUrl, credit ? `Photo: ${credit}` : 'Photo credit') : null
@@ -759,8 +742,8 @@ function forkueDetail(slug: string, card: unknown, markdown: string | null): Rec
 		id: `forkue:${slug}`,
 		source: 'forkue',
 		name,
-		label: text(raw.cuisine, MENU_LIMITS.label) || text(raw.course, MENU_LIMITS.label),
-		ingredients: uniqueTags(measured.some(Boolean) ? measured : lines.map(ingredientTag)),
+		label: clampText(raw.cuisine, MENU_LIMITS.label) || clampText(raw.course, MENU_LIMITS.label),
+		ingredients: normalizeTagList(measured.some(Boolean) ? measured : lines.map(ingredientTag)),
 		ingredientLines,
 		notes: ingredientNotes(ingredientLines),
 		steps: markdown ? cleanSteps(markdownList(markdown, METHOD_HEADING)) : [],
@@ -770,7 +753,7 @@ function forkueDetail(slug: string, card: unknown, markdown: string | null): Rec
 }
 
 function chefDetail(slug: string, markdown: string): RecipeDetail | null {
-	const name = text(/^#\s+(.+)$/m.exec(markdown)?.[1], MENU_LIMITS.name);
+	const name = clampText(/^#\s+(.+)$/m.exec(markdown)?.[1], MENU_LIMITS.name);
 	const lines = markdownList(markdown, INGREDIENTS_HEADING);
 	const steps = cleanSteps(markdownList(markdown, METHOD_HEADING));
 	if (!name || (!lines.length && !steps.length)) return null;
@@ -778,7 +761,7 @@ function chefDetail(slug: string, markdown: string): RecipeDetail | null {
 	// "- Cuisine: Vietnamese" and the like, in the summary above the first section.
 	const summary = markdown.split(/^##\s/m)[0] ?? '';
 	const fact = (key: string) =>
-		text(new RegExp(`^[-*]\\s*${key}:\\s*(.+)$`, 'im').exec(summary)?.[1], MENU_LIMITS.label);
+		clampText(new RegExp(`^[-*]\\s*${key}:\\s*(.+)$`, 'im').exec(summary)?.[1], MENU_LIMITS.label);
 	const ingredientLines = limitedLines(lines);
 	const attribution = link(`${TEXTUALCHEF}/recipes/${slug}/`, 'TextualChef');
 	return {
@@ -786,7 +769,7 @@ function chefDetail(slug: string, markdown: string): RecipeDetail | null {
 		source: 'textualchef',
 		name,
 		label: fact('Cuisine') || fact('Course'),
-		ingredients: uniqueTags(lines.map(ingredientTag)),
+		ingredients: normalizeTagList(lines.map(ingredientTag)),
 		ingredientLines,
 		notes: ingredientNotes(ingredientLines),
 		steps,
@@ -873,7 +856,7 @@ export async function wikipediaPhoto(
 	for (const page of [...pages].sort((a, b) => order(a) - order(b))) {
 		const photo = proxyImageUrl((page?.thumbnail as { source?: unknown } | null)?.source);
 		if (!page || !photo) continue;
-		const title = words(text(page.title, MENU_LIMITS.name));
+		const title = words(clampText(page.title, MENU_LIMITS.name));
 		if (wanted.size && !title.some((word) => wanted.has(word))) continue;
 		const pageId = Number(page.pageid);
 		return {
@@ -943,33 +926,6 @@ export async function handleRecipeDetail(
 
 // --- Image proxy ------------------------------------------------------------
 
-/** Reads at most `limit` bytes of `body`, or null once it goes over. */
-async function readCapped(
-	body: ReadableStream<Uint8Array>,
-	limit: number
-): Promise<Uint8Array<ArrayBuffer> | null> {
-	const reader = body.getReader();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		total += value.byteLength;
-		if (total > limit) {
-			await reader.cancel().catch(() => {});
-			return null;
-		}
-		chunks.push(value);
-	}
-	const bytes = new Uint8Array(new ArrayBuffer(total));
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return bytes;
-}
-
 /** GET /api/recipes/image?url= : an allowlisted recipe photo, JPEG, PNG or WebP only. */
 export async function handleRecipeImage(
 	params: URLSearchParams,
@@ -995,8 +951,8 @@ export async function handleRecipeImage(
 		return apiError(502, 'Couldn’t load that image.');
 	}
 
-	const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-	if (!IMAGE_TYPES.includes(type)) {
+	// Only spares a pointless download: the bytes below decide the type.
+	if (!IMAGE_TYPES.includes(mimeOf(response))) {
 		await discard(response);
 		return apiError(415, 'That image type isn’t supported.');
 	}
@@ -1012,10 +968,12 @@ export async function handleRecipeImage(
 		return apiError(502, 'Couldn’t load that image.');
 	}
 	if (!bytes) return apiError(413, 'That image is too large.');
+	const type = detectImageType(bytes);
+	if (!type) return apiError(415, 'That image type isn’t supported.');
 
 	return new Response(bytes, {
 		headers: {
-			'content-type': type,
+			'content-type': type.mimeType,
 			'content-length': String(bytes.byteLength),
 			'cache-control': 'private, max-age=86400',
 			'x-content-type-options': 'nosniff'

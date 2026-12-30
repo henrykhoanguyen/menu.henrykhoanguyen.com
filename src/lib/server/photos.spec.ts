@@ -9,7 +9,7 @@ import * as dishesRoute from '../../routes/api/dishes/+server';
 import * as photoRoute from '../../routes/api/photos/[id]/+server';
 import * as photosRoute from '../../routes/api/photos/+server';
 import type { SessionUser } from './auth';
-import { MAX_PHOTO_BYTES, detectImageType, validateImageBytes } from './photos';
+import { MAX_PHOTO_BYTES, detectImageType, parseUpload, validateImageBytes } from './photos';
 import { getHouseholdSyncVersion } from './sync';
 import {
 	TestCookies,
@@ -46,7 +46,7 @@ let dishId: string;
 
 async function call(handler: Handler, path: string, init: TestEventInit = {}) {
 	const event = createEvent(path, { db, r2, cookies: me.cookies, ...init });
-	const response = await handle({ event, resolve: (e) => handler(e) });
+	const response = await handle({ event, resolve: async (e) => handler(e) });
 	const type = response.headers.get('content-type') ?? '';
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
 	const body: any = type.includes('json')
@@ -270,6 +270,25 @@ describe('POST /api/photos', () => {
 		});
 		expect(huge.status).toBe(413);
 		expect(r2.objects.size).toBe(0);
+	});
+
+	it('stops reading an oversized upload that declares no length', async () => {
+		const chunk = new Uint8Array(1024 * 1024);
+		let sent = 0;
+		const body = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				if (++sent > 50) controller.close();
+				else controller.enqueue(chunk);
+			}
+		});
+		const request = new Request('https://menu.test/api/photos', {
+			method: 'POST',
+			headers: { 'content-type': 'multipart/form-data; boundary=x' },
+			body,
+			duplex: 'half'
+		} as RequestInit);
+		expect(await parseUpload(request)).toMatchObject({ ok: false, status: 413 });
+		expect(sent).toBeLessThan(10);
 	});
 
 	it('validates kind, target and numeric fields', async () => {

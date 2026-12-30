@@ -21,39 +21,34 @@ export const PLATE_SHAPES = [
 ] as const;
 export type PlateShape = (typeof PLATE_SHAPES)[number];
 
-export const PLATE_FINISHES = [
-	'matte',
-	'speckled',
-	'rimmed',
-	'striped',
-	'crackle',
-	'terracotta',
-	'celadon',
-	'ink',
-	'porcelain'
-] as const;
-export type PlateFinish = (typeof PLATE_FINISHES)[number];
+export type PlateFinish =
+	| 'matte'
+	| 'speckled'
+	| 'rimmed'
+	| 'striped'
+	| 'crackle'
+	| 'terracotta'
+	| 'celadon'
+	| 'ink'
+	| 'porcelain';
 
 /** Hand-painted (or gilded) decoration over the glaze. */
-export const PLATE_PATTERNS = [
-	'pinline',
-	'gilt',
-	'delft',
-	'tokusa',
-	'floral',
-	'azulejo',
-	'dots',
-	'loops',
-	'spatter',
-	'kintsugi',
-	'nerikomi',
-	'drip'
-] as const;
-export type PlatePattern = (typeof PLATE_PATTERNS)[number];
+export type PlatePattern =
+	| 'pinline'
+	| 'gilt'
+	| 'delft'
+	| 'tokusa'
+	| 'floral'
+	| 'azulejo'
+	| 'dots'
+	| 'loops'
+	| 'spatter'
+	| 'kintsugi'
+	| 'nerikomi'
+	| 'drip';
 
 /** Sculpted relief thrown or pressed into the rim. */
-export const PLATE_RELIEFS = ['fluted', 'beaded'] as const;
-export type PlateRelief = (typeof PLATE_RELIEFS)[number];
+export type PlateRelief = 'fluted' | 'beaded';
 
 export interface Plate {
 	id: string;
@@ -563,7 +558,7 @@ export interface WellGeometry {
 }
 
 /** The plate radius CeramicPlate draws in its viewBox. */
-export const PLATE_RADIUS = 46;
+const PLATE_RADIUS = 46;
 
 function ellipsePoints(cx: number, cy: number, rx: number, ry: number, n = SAMPLES * 2) {
 	return Array.from({ length: n }, (_, i) => {
@@ -664,26 +659,4 @@ export function wellPhotoPoint(well: WellGeometry, x: number, y: number): [numbe
  */
 export function plateBody(shape: PlateShape): string {
 	return VESSEL_MOUTH[shape] ? wellGeometry(shape).mouth : plateOutline(shape, PLATE_RADIUS - 1);
-}
-
-export type Speckle = { x: number; y: number; r: number };
-
-/** Deterministic flecks inside the well, so a plate looks the same on every render. */
-export function plateSpeckles(id: string, count = 28, radius = 34): Speckle[] {
-	let seed = 2166136261;
-	for (let i = 0; i < id.length; i++) seed = Math.imul(seed ^ id.charCodeAt(i), 16777619);
-	const next = () => {
-		seed =
-			Math.imul(seed ^ (seed >>> 15), 2246822507) ^ Math.imul(seed ^ (seed >>> 13), 3266489909);
-		return ((seed >>> 0) % 10000) / 10000;
-	};
-	return Array.from({ length: count }, () => {
-		const angle = next() * Math.PI * 2;
-		const dist = Math.sqrt(next()) * radius;
-		return {
-			x: +(50 + Math.cos(angle) * dist).toFixed(2),
-			y: +(50 + Math.sin(angle) * dist).toFixed(2),
-			r: +(0.35 + next() * 0.6).toFixed(2)
-		};
-	});
 }
