@@ -121,11 +121,22 @@
 		picking?.abort();
 		const job = new AbortController();
 		picking = job;
-		const [detail, image] = await Promise.all([
+		const [detail, summaryImage] = await Promise.all([
 			getRecipeDetail(item.id, job.signal),
 			item.proxyImageUrl ? fetchRecipeImage(item.proxyImageUrl).catch(() => null) : null
 		]);
 		if (job.signal.aborted) return;
+		// Some recipes only get a photo with their detail (a recipe card or Wikipedia).
+		let image = summaryImage;
+		if (
+			!image &&
+			detail.ok &&
+			detail.data.proxyImageUrl &&
+			detail.data.proxyImageUrl !== item.proxyImageUrl
+		) {
+			image = await fetchRecipeImage(detail.data.proxyImageUrl).catch(() => null);
+			if (job.signal.aborted) return;
+		}
 		loading = null;
 		picking = null;
 		if (detail.ok) onselect(detail.data, image);
