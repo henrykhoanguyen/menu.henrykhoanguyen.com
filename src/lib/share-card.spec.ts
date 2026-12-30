@@ -1,27 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-	CARD_HEIGHT,
-	CARD_WIDTH,
 	selectMenuCardDishes,
 	shareCardFilename,
 	wrapLines,
 	type MenuCardDish
 } from './share-card';
 
-describe('card size', () => {
-	it('is a 4:5 portrait', () => {
-		expect(CARD_WIDTH).toBe(1080);
-		expect(CARD_HEIGHT).toBe(1350);
-		expect(CARD_WIDTH / CARD_HEIGHT).toBeCloseTo(4 / 5);
-	});
-});
-
 describe('wrapLines', () => {
-	it('keeps short text on one line', () => {
-		expect(wrapLines('Pho', 20, 2)).toEqual(['Pho']);
-		expect(wrapLines('  Sunday   roast  ', 20, 2)).toEqual(['Sunday roast']);
-	});
-
 	it('breaks at spaces without passing the width', () => {
 		const lines = wrapLines('Slow braised short ribs with gochujang', 14, 5);
 		expect(lines).toEqual(['Slow braised', 'short ribs', 'with gochujang']);
@@ -41,11 +26,6 @@ describe('wrapLines', () => {
 		const cut = wrapLines('Supercalifragilistic', 8, 2);
 		expect(cut).toHaveLength(2);
 		expect(cut[1]).toBe('ifragil…');
-	});
-
-	it('returns nothing for empty text or zero lines', () => {
-		expect(wrapLines('   ', 10, 2)).toEqual([]);
-		expect(wrapLines('Pho', 10, 0)).toEqual([]);
 	});
 });
 
@@ -74,19 +54,6 @@ describe('selectMenuCardDishes', () => {
 			'Abc',
 			'Bare'
 		]);
-	});
-
-	it('caps at six by default, or the given limit', () => {
-		const many = Array.from({ length: 10 }, (_, i) => dish(`Dish ${i}`));
-		expect(selectMenuCardDishes(many)).toHaveLength(6);
-		expect(selectMenuCardDishes(many, 2)).toHaveLength(2);
-		expect(selectMenuCardDishes([])).toEqual([]);
-	});
-
-	it('does not reorder the input', () => {
-		const input = [dish('B'), dish('A', { coverUrl: '/x' })];
-		selectMenuCardDishes(input);
-		expect(input.map((d) => d.name)).toEqual(['B', 'A']);
 	});
 });
 

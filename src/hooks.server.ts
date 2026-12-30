@@ -24,7 +24,7 @@ function withHeaders(response: Response, edit: (headers: Headers) => void): Resp
  * it) strands someone on the sign-in form after they sign in. Responses that
  * already chose a policy keep it.
  */
-export function noStore(response: Response): Response {
+function noStore(response: Response): Response {
 	if (response.headers.has('cache-control')) return response;
 	const isRedirect = response.status >= 300 && response.status < 400;
 	const isHtml = response.headers.get('content-type')?.startsWith('text/html') ?? false;

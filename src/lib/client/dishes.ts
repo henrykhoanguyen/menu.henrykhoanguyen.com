@@ -152,19 +152,5 @@ export async function uploadPhoto(
 	};
 }
 
-/** Compresses `file` and uploads it in one go. */
-export async function compressAndUpload(
-	file: Blob,
-	target: PhotoTarget
-): Promise<ApiResult<Photo>> {
-	let prepared: PreparedPhoto;
-	try {
-		prepared = await preparePhoto(file);
-	} catch (err) {
-		return { ok: false, status: 0, error: (err as Error).message };
-	}
-	return uploadPhoto(prepared, target);
-}
-
 export const deletePhoto = (id: string) =>
 	api<{ deleted: true }>(`/api/photos/${encodeURIComponent(id)}`, { method: 'DELETE' });

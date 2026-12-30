@@ -8,10 +8,19 @@
 import { json } from '@sveltejs/kit';
 import { MEAL_SLOTS, isMealSlot, type MealSlot } from '$lib/calendar';
 import { MENU_LIMITS } from '$lib/menu';
+import { toDataUrl } from '$lib/text';
 import { fail, ok, type Result } from './auth';
+import { discard, mimeOf, readCapped, readTextCapped } from './body';
 import { apiError } from './http';
-import { INFER_LIMITS, INFER_MODEL, STEP_PREFIX, cleanIngredientTags, cleanSteps } from './infer';
-import { discard, ingredientTag, readCapped, splitInstructions } from './recipes';
+import {
+	INFER_LIMITS,
+	INFER_MODEL,
+	STEP_PREFIX,
+	cleanIngredientTags,
+	cleanSteps,
+	defaultSleep
+} from './infer';
+import { ingredientTag, splitInstructions } from './recipes';
 import { createRateLimiter, tooManyRequests } from './throttle';
 
 export const IMPORT_LIMITS = {
@@ -32,7 +41,7 @@ export const IMPORT_LIMITS = {
 
 export const IMPORT_MODEL_URL = `https://generativelanguage.googleapis.com/v1beta/models/${INFER_MODEL}:generateContent`;
 
-export const CUISINES = [
+const CUISINES = [
 	'American',
 	'Brazilian',
 	'British',
@@ -96,8 +105,6 @@ const limiter = createRateLimiter({
 export function resetImportState(): void {
 	limiter.reset();
 }
-
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // --- Safe fetching ------------------------------------------------------------
 
@@ -173,9 +180,6 @@ async function openSafely(
 	return { ok: false, blocked: !url, status: 0 };
 }
 
-const mimeOf = (response: Response) =>
-	(response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-
 /** The first 1 MiB of a text page of one of `types`. */
 async function fetchPage(
 	start: string,
@@ -225,11 +229,7 @@ async function fetchPhotoDataUrl(
 	try {
 		const bytes = await readCapped(response.body, IMPORT_LIMITS.imageBytes);
 		if (!bytes?.byteLength) return undefined;
-		let binary = '';
-		for (let i = 0; i < bytes.length; i += 0x8000) {
-			binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-		}
-		return `data:${type};base64,${btoa(binary)}`;
+		return toDataUrl(type, bytes);
 	} catch {
 		return undefined;
 	}
@@ -833,9 +833,9 @@ export async function handleImportRequest(
 
 	let body: { url?: unknown; text?: unknown; sourceUrl?: unknown } | null;
 	try {
-		const bytes = request.body ? await readCapped(request.body, IMPORT_LIMITS.bodyBytes) : null;
-		if (!bytes) return apiError(400, 'Send a link or some recipe text, not too long.');
-		body = JSON.parse(new TextDecoder().decode(bytes));
+		const raw = await readTextCapped(request, IMPORT_LIMITS.bodyBytes);
+		if (!raw) return apiError(400, 'Send a link or some recipe text, not too long.');
+		body = JSON.parse(raw);
 	} catch {
 		return apiError(400, 'The request must be JSON.');
 	}

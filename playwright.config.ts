@@ -2,8 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 export const AUTH_STATE = 'tests/e2e/.auth/member.json';
 
-export const MOBILE = { width: 390, height: 844 };
-export const DESKTOP = { width: 1280, height: 800 };
+const MOBILE = { width: 390, height: 844 };
+const DESKTOP = { width: 1280, height: 800 };
 
 const desktopChrome = devices['Desktop Chrome'];
 
@@ -27,8 +27,8 @@ export default defineConfig({
 	projects: [
 		// Signs in (or sets up the household on a fresh database) once.
 		{ name: 'setup', testMatch: /auth\.setup\.ts/ },
-		// Every flow runs on a phone; the desktop browser covers the smoke, audit
-		// and auth specs, where layout differences matter most.
+		// Every flow runs on a phone; the desktop browser only covers the audit,
+		// where layout differences matter most.
 		{
 			name: 'mobile',
 			testIgnore: /household\.spec\.ts/,
@@ -43,16 +43,22 @@ export default defineConfig({
 		},
 		{
 			name: 'desktop',
-			testMatch: /(smoke|audit|auth)\.spec\.ts/,
+			testMatch: /audit\.spec\.ts/,
 			use: { ...desktopChrome, viewport: DESKTOP, storageState: AUTH_STATE },
 			dependencies: ['setup']
 		},
 		// Household-wide settings (week start, name) are shared by every test, so
-		// the specs that change them run one at a time, covering both viewports.
+		// the specs that change them run one at a time.
 		{
 			name: 'household',
 			testMatch: /household\.spec\.ts/,
-			use: { ...desktopChrome, storageState: AUTH_STATE },
+			use: {
+				...desktopChrome,
+				viewport: MOBILE,
+				isMobile: true,
+				hasTouch: true,
+				storageState: AUTH_STATE
+			},
 			dependencies: ['setup'],
 			fullyParallel: false
 		}

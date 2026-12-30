@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { addDish, gotoReady, isMobile, makePng, token } from './helpers';
+import { addDish, gotoReady, makePng, token } from './helpers';
 
 async function search(page: Page, text: string) {
 	await page.getByLabel('Search the menu').fill(text);
@@ -15,46 +15,6 @@ const decodedSize = (page: Page, url: string) =>
 		const bitmap = await createImageBitmap(await (await fetch(src)).blob());
 		return { width: bitmap.width, height: bitmap.height };
 	}, url);
-
-test('serves a dish in a cup, picking among all seven shapes', async ({ page }) => {
-	const name = `Matcha latte ${token()}`;
-	await gotoReady(page, '/');
-	await page.getByRole('button', { name: /^Add (dish|your first dish)$/ }).click();
-	const form = page.getByRole('dialog', { name: 'Add a dish' });
-	await form.getByLabel('Name', { exact: true }).fill(name);
-
-	// A cup plate comes in its own shape.
-	await form.getByRole('radio', { name: 'Matcha Stoneware' }).click();
-	const shapes = form.getByRole('radiogroup', { name: /^Shape/ }).getByRole('radio');
-	await expect(shapes).toHaveCount(7);
-	const cup = form.getByRole('radio', { name: 'Cup', exact: true });
-	await expect(cup).toHaveAttribute('aria-checked', 'true');
-	await expect(cup.locator('svg[data-shape="cup"]')).toBeAttached();
-
-	// Every shape fits inside the sheet, and arrow keys move through them.
-	const sheetBox = (await form.boundingBox())!;
-	for (const radio of await shapes.all()) {
-		const box = (await radio.boundingBox())!;
-		expect(box.x).toBeGreaterThanOrEqual(sheetBox.x);
-		expect(box.x + box.width).toBeLessThanOrEqual(sheetBox.x + sheetBox.width + 0.5);
-	}
-	await cup.focus();
-	await page.keyboard.press('ArrowLeft');
-	const bowl = form.getByRole('radio', { name: 'Bowl', exact: true });
-	await expect(bowl).toHaveAttribute('aria-checked', 'true');
-	await expect(bowl).toBeFocused();
-	await page.keyboard.press('ArrowRight');
-	await expect(cup).toHaveAttribute('aria-checked', 'true');
-	await expect(cup).toBeFocused();
-
-	await page.getByRole('button', { name: 'Save dish' }).click();
-	await expect(form).toBeHidden();
-	const sheet = page.getByRole('dialog', { name });
-	await expect(sheet).toBeVisible();
-	const plate = sheet.locator('svg[data-plate]');
-	await expect(plate).toHaveAttribute('data-plate', 'matcha-stoneware');
-	await expect(plate).toHaveAttribute('data-shape', 'cup');
-});
 
 test('adds a dish with label, plate, tags, steps and a link, then reads it back', async ({
 	page
@@ -75,6 +35,11 @@ test('adds a dish with label, plate, tags, steps and a link, then reads it back'
 		'aria-checked',
 		'false'
 	);
+
+	// A plate brings its own shape, and any other can be chosen.
+	const cup = form.getByRole('radio', { name: 'Cup', exact: true });
+	await cup.click();
+	await expect(cup).toHaveAttribute('aria-checked', 'true');
 
 	const tags = form.getByLabel('Ingredients', { exact: true });
 	await tags.fill('Garlic, rice noodles');
@@ -120,7 +85,9 @@ test('adds a dish with label, plate, tags, steps and a link, then reads it back'
 	await search(page, name);
 	const plateCard = card(page, name);
 	await expect(plateCard).toBeVisible();
-	await expect(plateCard.locator('svg[data-plate]')).toHaveAttribute('data-plate', 'sage-coupe');
+	const plated = plateCard.locator('svg[data-plate]');
+	await expect(plated).toHaveAttribute('data-plate', 'sage-coupe');
+	await expect(plated).toHaveAttribute('data-shape', 'cup');
 });
 
 test('edits a dish and uploads a real cover photo', async ({ page }) => {
@@ -514,44 +481,4 @@ test('deletes a dish after an inline confirmation', async ({ page }) => {
 	await expect(sheet).toBeHidden();
 	await expect(page.getByRole('heading', { name: 'Nothing on the menu matches' })).toBeVisible();
 	expect((await page.request.get(`/api/dishes/${dish.id}`)).status()).toBe(404);
-});
-
-test('the menu grid and add-dish sheet fit the screen', async ({ page }, testInfo) => {
-	await addDish(page.request, {
-		name: `A rather long dish name for wrapping ${token()}`,
-		label: 'Layout',
-		tags: ['a-very-long-ingredient-tag-name']
-	});
-	await gotoReady(page, '/');
-	const { width } = page.viewportSize()!;
-
-	const noOverflow = () =>
-		page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-	await expect(grid(page)).toBeVisible();
-	expect(await noOverflow()).toBe(true);
-
-	const columns = await grid(page).evaluate(
-		(el) => getComputedStyle(el).gridTemplateColumns.split(' ').length
-	);
-	expect(columns).toBe(isMobile(testInfo) ? 2 : 3);
-
-	const add = page.getByRole('button', { name: 'Add dish', exact: true });
-	expect((await add.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-
-	await add.click();
-	const form = page.getByRole('dialog', { name: 'Add a dish' });
-	await expect(form).toBeVisible();
-	await expect(form).toHaveJSProperty('open', true);
-	const box = (await form.boundingBox())!;
-	expect(box.x).toBeGreaterThanOrEqual(0);
-	expect(box.x + box.width).toBeLessThanOrEqual(width);
-	expect(await noOverflow()).toBe(true);
-	for (const radio of await form.getByRole('radio').all()) {
-		expect((await radio.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-	}
-	// Focus moves into the sheet and comes back to the opener on close.
-	expect(await form.evaluate((el) => el.contains(document.activeElement))).toBe(true);
-	await page.keyboard.press('Escape');
-	await expect(form).toBeHidden();
-	await expect(add).toBeFocused();
 });

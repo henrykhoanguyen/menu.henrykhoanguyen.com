@@ -1,6 +1,9 @@
 // Pure helpers for the Menu screen: copy, filters, tag and link input. Kept
 // free of DOM and server imports so menu.spec.ts can cover them directly.
 
+import { MONTH_LABELS } from './calendar';
+import { collapse } from './text';
+
 export const MENU_LIMITS = {
 	name: 120,
 	label: 40,
@@ -56,8 +59,6 @@ export function hasActiveFilters(filters: Partial<MenuFilters>): boolean {
 
 // --- Copy -------------------------------------------------------------------
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /**
  * A `YYYY-MM-DD` meal date as "Dec 20", adding the year when it isn't this
  * year's. Read as a calendar date, so time zones never shift it by a day.
@@ -66,7 +67,7 @@ export function formatMealDate(date: string, today: Date = new Date()): string |
 	const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
 	if (!match) return null;
 	const [, y, m, d] = match;
-	const month = MONTHS[Number(m) - 1];
+	const month = MONTH_LABELS[Number(m) - 1];
 	if (!month || Number(d) < 1 || Number(d) > 31) return null;
 	const short = `${month} ${Number(d)}`;
 	return Number(y) === today.getFullYear() ? short : `${short}, ${y}`;
@@ -163,7 +164,7 @@ export type TagAdd = { tags: string[]; error: string | null };
 
 /** One tag as the server stores it: trimmed, single-spaced, lowercase. */
 export function cleanTag(text: string): string {
-	return text.trim().replace(/\s+/g, ' ').toLowerCase();
+	return collapse(text).toLowerCase();
 }
 
 /**

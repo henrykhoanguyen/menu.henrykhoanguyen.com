@@ -4,24 +4,14 @@
 // Every query is scoped by the caller's household_id (from the session, never
 // the request), and every write bumps the household sync version.
 
+import { MENU_LIMITS, cleanTag } from '$lib/menu';
 import { DEFAULT_PLATE_ID, getPlate, isValidPlateShape, isValidPlateStyle } from '$lib/plates';
+import { collapse } from '$lib/text';
 import { fail, ok, type Result, type SessionUser } from './auth';
+import { deleteObjects } from './r2';
 import { bumpHouseholdSyncVersion } from './sync';
 
-export const LIMITS = {
-	name: 120,
-	label: 40,
-	notes: 4000,
-	url: 2048,
-	steps: 30,
-	step: 500,
-	links: 10,
-	linkLabel: 80,
-	tags: 30,
-	tag: 40
-} as const;
-
-export const DISH_SORTS = ['recent', 'name', 'most_cooked'] as const;
+const DISH_SORTS = ['recent', 'name', 'most_cooked'] as const;
 export type DishSort = (typeof DISH_SORTS)[number];
 
 export type DishLink = { label?: string; url: string };
@@ -167,13 +157,11 @@ const DISH_SELECT = `
 
 // --- Input validation -------------------------------------------------------
 
-const collapse = (value: string) => value.trim().replace(/\s+/g, ' ');
-
 /** An absolute http(s) URL, normalised; anything else (javascript:, data:, ...) is null. */
 export function cleanHttpUrl(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
 	const text = value.trim();
-	if (!text || text.length > LIMITS.url) return null;
+	if (!text || text.length > MENU_LIMITS.url) return null;
 	let url: URL;
 	try {
 		url = new URL(text);
@@ -186,19 +174,20 @@ export function cleanHttpUrl(value: unknown): string | null {
 }
 
 /** Trimmed, lowercased, whitespace-collapsed, de-duplicated. */
-export function normalizeTags(value: unknown): Result<string[]> {
+function normalizeTags(value: unknown): Result<string[]> {
 	if (!Array.isArray(value)) return fail(400, 'Tags must be a list of words.');
 	const tags: string[] = [];
 	for (const item of value) {
 		if (typeof item !== 'string') return fail(400, 'Each tag must be text.');
-		const tag = collapse(item).toLowerCase();
+		const tag = cleanTag(item);
 		if (!tag) continue;
-		if (tag.length > LIMITS.tag) {
-			return fail(400, `Keep each tag to ${LIMITS.tag} characters or fewer.`);
+		if (tag.length > MENU_LIMITS.tag) {
+			return fail(400, `Keep each tag to ${MENU_LIMITS.tag} characters or fewer.`);
 		}
 		if (!tags.includes(tag)) tags.push(tag);
 	}
-	if (tags.length > LIMITS.tags) return fail(400, `A dish can have up to ${LIMITS.tags} tags.`);
+	if (tags.length > MENU_LIMITS.tags)
+		return fail(400, `A dish can have up to ${MENU_LIMITS.tags} tags.`);
 	return ok(tags);
 }
 
@@ -209,19 +198,20 @@ function cleanSteps(value: unknown): Result<string[]> {
 		if (typeof item !== 'string') return fail(400, 'Each step must be text.');
 		const step = item.trim();
 		if (!step) continue;
-		if (step.length > LIMITS.step) {
-			return fail(400, `Keep each step to ${LIMITS.step} characters or fewer.`);
+		if (step.length > MENU_LIMITS.step) {
+			return fail(400, `Keep each step to ${MENU_LIMITS.step} characters or fewer.`);
 		}
 		steps.push(step);
 	}
-	if (steps.length > LIMITS.steps)
-		return fail(400, `A recipe can have up to ${LIMITS.steps} steps.`);
+	if (steps.length > MENU_LIMITS.steps)
+		return fail(400, `A recipe can have up to ${MENU_LIMITS.steps} steps.`);
 	return ok(steps);
 }
 
 function cleanLinks(value: unknown): Result<DishLink[]> {
 	if (!Array.isArray(value)) return fail(400, 'Links must be a list.');
-	if (value.length > LIMITS.links) return fail(400, `A dish can have up to ${LIMITS.links} links.`);
+	if (value.length > MENU_LIMITS.links)
+		return fail(400, `A dish can have up to ${MENU_LIMITS.links} links.`);
 	const links: DishLink[] = [];
 	for (const item of value) {
 		const raw = typeof item === 'string' ? { url: item } : item;
@@ -233,8 +223,8 @@ function cleanLinks(value: unknown): Result<DishLink[]> {
 		if (label !== undefined && label !== null) {
 			if (typeof label !== 'string') return fail(400, 'Link labels must be text.');
 			const text = collapse(label);
-			if (text.length > LIMITS.linkLabel) {
-				return fail(400, `Keep link labels to ${LIMITS.linkLabel} characters or fewer.`);
+			if (text.length > MENU_LIMITS.linkLabel) {
+				return fail(400, `Keep link labels to ${MENU_LIMITS.linkLabel} characters or fewer.`);
 			}
 			if (text) link.label = text;
 		}
@@ -268,7 +258,7 @@ export type DishFields = {
  * Validates the dish fields present in `body`. With `partial`, absent fields
  * stay absent; otherwise `name` is required and the rest get defaults.
  */
-export function parseDishInput(
+function parseDishInput(
 	body: Record<string, unknown>,
 	partial: boolean
 ): Result<Partial<DishFields>> {
@@ -278,14 +268,14 @@ export function parseDishInput(
 	if (has('name') || !partial) {
 		const name = typeof body.name === 'string' ? collapse(body.name) : '';
 		if (!name) return fail(400, 'Give the dish a name.');
-		if (name.length > LIMITS.name) {
-			return fail(400, `Keep the name to ${LIMITS.name} characters or fewer.`);
+		if (name.length > MENU_LIMITS.name) {
+			return fail(400, `Keep the name to ${MENU_LIMITS.name} characters or fewer.`);
 		}
 		out.name = name;
 	}
 
 	if (has('label')) {
-		const label = optionalText(body.label, LIMITS.label, 'Label');
+		const label = optionalText(body.label, MENU_LIMITS.label, 'Label');
 		if (!label.ok) return label;
 		out.label = label.value === null ? null : collapse(label.value);
 	} else if (!partial) out.label = null;
@@ -304,7 +294,7 @@ export function parseDishInput(
 	}
 
 	if (has('notes')) {
-		const notes = optionalText(body.notes, LIMITS.notes, 'Notes');
+		const notes = optionalText(body.notes, MENU_LIMITS.notes, 'Notes');
 		if (!notes.ok) return notes;
 		out.notes = notes.value;
 	} else if (!partial) out.notes = null;
@@ -341,6 +331,20 @@ export function parseDishInput(
 }
 
 // --- Queries ----------------------------------------------------------------
+
+export const dishNotFound = () => fail(404, 'That dish is not on your menu.');
+
+export async function dishInHousehold(
+	db: D1Database,
+	householdId: string,
+	dishId: string | null
+): Promise<boolean> {
+	const row = await db
+		.prepare('SELECT id FROM dishes WHERE id = ? AND household_id = ?')
+		.bind(dishId, householdId)
+		.first();
+	return row !== null;
+}
 
 async function tagsFor(
 	db: D1Database,
@@ -512,11 +516,7 @@ export async function updateDish(
 	if (!parsed.ok) return parsed;
 	const input = parsed.value;
 
-	const exists = await db
-		.prepare('SELECT id FROM dishes WHERE id = ? AND household_id = ?')
-		.bind(dishId, householdId)
-		.first();
-	if (!exists) return fail(404, 'That dish is not on your menu.');
+	if (!(await dishInHousehold(db, householdId, dishId))) return dishNotFound();
 
 	const sets: string[] = [];
 	const binds: unknown[] = [];
@@ -564,7 +564,7 @@ export async function updateDish(
 	await db.batch(statements);
 	await bumpHouseholdSyncVersion(db, householdId);
 	const dish = await getDish(db, householdId, dishId);
-	return dish ? ok(dish) : fail(404, 'That dish is not on your menu.');
+	return dish ? ok(dish) : dishNotFound();
 }
 
 /** Deletes the dish (tags and photo rows cascade) and best-effort removes its R2 objects. */
@@ -582,16 +582,12 @@ export async function deleteDish(
 		.prepare('DELETE FROM dishes WHERE id = ? AND household_id = ?')
 		.bind(dishId, householdId)
 		.run();
-	if (!removed.meta.changes) return fail(404, 'That dish is not on your menu.');
+	if (!removed.meta.changes) return dishNotFound();
 	await bumpHouseholdSyncVersion(db, householdId);
-	if (bucket && photos.length) {
-		try {
-			await bucket.delete(photos.map((p) => p.r2_key));
-		} catch (err) {
-			// The rows are gone, so the objects are unreachable; log and move on.
-			console.error('R2 cleanup failed for dish', dishId, err);
-		}
-	}
+	await deleteObjects(
+		bucket,
+		photos.map((p) => p.r2_key)
+	);
 	return ok({ deleted: true });
 }
 

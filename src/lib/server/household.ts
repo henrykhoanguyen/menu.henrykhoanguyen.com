@@ -2,10 +2,11 @@
 // member) and the household's name (owner only).
 
 import { isWeekStart } from '$lib/calendar';
+import { collapse } from '$lib/text';
 import { fail, getHousehold, ok, type Household, type Result, type SessionUser } from './auth';
 import { bumpHouseholdSyncVersion } from './sync';
 
-export const HOUSEHOLD_NAME_MAX = 80;
+const HOUSEHOLD_NAME_MAX = 80;
 
 export type HouseholdMember = { id: string; name: string; role: 'owner' | 'member' };
 export type HouseholdWithMembers = Household & { members: HouseholdMember[] };
@@ -49,7 +50,7 @@ export async function updateHousehold(
 
 	if (body.name !== undefined) {
 		if (user.role !== 'owner') return fail(403, 'Only the household owner can rename it.');
-		const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g, ' ') : '';
+		const name = typeof body.name === 'string' ? collapse(body.name) : '';
 		if (!name) return fail(400, 'Give the household a name.');
 		if (name.length > HOUSEHOLD_NAME_MAX) {
 			return fail(400, `Keep the name to ${HOUSEHOLD_NAME_MAX} characters or fewer.`);

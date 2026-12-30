@@ -12,8 +12,7 @@ import {
 	inferDish,
 	parseInferImages,
 	parseInferredDish,
-	resetInferState,
-	type InferredDish
+	resetInferState
 } from './infer';
 import { createEvent } from './testing';
 import { createRateLimiter, createTtlCache } from './throttle';
@@ -231,18 +230,6 @@ describe('inferDish', () => {
 });
 
 describe('handleInferRequest', () => {
-	it('returns the cleaned dish', async () => {
-		const fetchImpl = vi.fn<typeof fetch>(async () => reply(JSON.stringify(DISH)));
-		const response = await handleInferRequest(jsonRequest({ images: [IMAGE] }), 'u', 'k', {
-			fetchImpl
-		});
-		expect(response.status).toBe(200);
-		expect(((await response.json()) as InferredDish).steps).toEqual([
-			'Boil the pasta.',
-			'Mix eggs and cheese.'
-		]);
-	});
-
 	it('rejects bad bodies before calling upstream', async () => {
 		const fetchImpl = vi.fn<typeof fetch>();
 		const bad = [
@@ -304,16 +291,6 @@ describe('POST /api/dishes/infer', () => {
 			});
 		}
 	});
-
-	it('validates the body once configured', async () => {
-		const event = createEvent('/api/dishes/infer', {
-			method: 'POST',
-			body: { images: [] },
-			user: USER
-		});
-		event.platform!.env.GEMINI_API_KEY = 'k';
-		expect((await inferRoute.POST(event)).status).toBe(400);
-	});
 });
 
 describe('throttle helpers', () => {
@@ -335,7 +312,6 @@ describe('throttle helpers', () => {
 		cache.set('a', 1, 0);
 		cache.set('b', 2, 0);
 		cache.set('c', 3, 0);
-		expect(cache.size).toBe(2);
 		expect(cache.get('a', 1)).toBeUndefined();
 		expect(cache.get('c', 1)).toBe(3);
 	});

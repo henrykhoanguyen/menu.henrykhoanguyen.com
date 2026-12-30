@@ -5,8 +5,8 @@
 	import {
 		MEAL_SLOTS,
 		SLOT_LABELS,
+		addDaysIso,
 		formatShortDate,
-		shiftDate,
 		todayIso,
 		type MealSlot
 	} from '$lib/calendar';
@@ -54,13 +54,13 @@
 	// Only the dish's own cover can be a cutout; a meal photo is always full.
 	const plateIsCutout = $derived(!!meal.dish?.coverUrl && !!meal.dish.coverIsCutout);
 
-	const tomorrow = $derived(shiftDate(today, 1));
+	const tomorrow = $derived(addDaysIso(today, 1));
 	// A meal whose dish was deleted may have nothing left to copy.
 	const canRepeat = $derived(!!onrepeat && !!(meal.dish || meal.note));
 
 	function toggleRepeat() {
 		repeating = !repeating;
-		copyDate = shiftDate(today, 7);
+		copyDate = addDaysIso(today, 7);
 		copySlot = meal.slot;
 		copyError = null;
 	}

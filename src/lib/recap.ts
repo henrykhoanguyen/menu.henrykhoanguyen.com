@@ -1,7 +1,7 @@
 // The annual recap: a year of the household's meal log, summed up. Pure, so
 // recap.spec.ts covers it; $lib/server/recap.ts feeds it rows from D1.
 
-import { MEAL_SLOTS, addDaysIso, parseIso, type MealSlot } from '$lib/calendar';
+import { MEAL_SLOTS, MONTH_LABELS, addDaysIso, parseIso, type MealSlot } from '$lib/calendar';
 
 /** One logged meal, with its dish (if any) and how many photos it has. */
 export type RecapEntry = {
@@ -45,24 +45,9 @@ export type Recap = {
 	longestStreakDays: number;
 };
 
-export const MONTH_LABELS = [
-	'Jan',
-	'Feb',
-	'Mar',
-	'Apr',
-	'May',
-	'Jun',
-	'Jul',
-	'Aug',
-	'Sep',
-	'Oct',
-	'Nov',
-	'Dec'
-] as const;
-
-export const RECAP_TOP = 5;
-export const MIN_RECAP_YEAR = 2000;
-export const MAX_RECAP_YEAR = 2100;
+const RECAP_TOP = 5;
+const MIN_RECAP_YEAR = 2000;
+const MAX_RECAP_YEAR = 2100;
 
 export const isRecapYear = (value: unknown): value is number =>
 	typeof value === 'number' &&

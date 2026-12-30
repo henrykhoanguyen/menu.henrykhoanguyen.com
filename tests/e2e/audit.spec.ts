@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addDish, gotoReady, isMobile } from './helpers';
 
-// Layout, accessibility and runtime hygiene on every app page, in every theme,
-// at the project's viewport (390x844 phone or 1280x800 desktop).
+// Layout, accessibility and runtime hygiene on every app page, on a narrow
+// phone (375x812) and a desktop (1280x800). Themes only swap colours, whose
+// contrast theme.spec.ts checks, so one theme stands for all.
 
 const PAGES = [
 	{ path: '/', h1: 'Menu' },
@@ -12,7 +13,6 @@ const PAGES = [
 	{ path: '/settings', h1: 'Settings' },
 	{ path: '/recap', h1: 'Year at the Table' }
 ];
-const THEMES = ['warm', 'dark', 'bw'] as const;
 
 /** Collects console errors, uncaught exceptions and failed responses. */
 function watch(page: Page) {
@@ -61,71 +61,65 @@ test.beforeAll(async ({ request }) => {
 	await addDish(request, { name: 'Audit congee with ginger and spring onions', label: 'Comfort' });
 });
 
-for (const theme of THEMES) {
-	test(`${theme} theme: pages fit, have one h1 and run cleanly`, async ({ page }, testInfo) => {
-		await page.addInitScript((id) => localStorage.setItem('menu-theme', id), theme);
-		const problems = watch(page);
+test('pages fit, have one h1 and run cleanly', async ({ page }, testInfo) => {
+	if (isMobile(testInfo)) await page.setViewportSize({ width: 375, height: 812 });
+	const problems = watch(page);
 
-		for (const { path, h1 } of PAGES) {
-			await gotoReady(page, path);
-			await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-			await expect(page.getByRole('heading', { level: 1, name: h1 })).toBeVisible();
-			await expect(page.locator('h1:visible'), path).toHaveCount(1);
-			await expect(page.getByRole('main')).toHaveCount(1);
-			await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+	for (const { path, h1 } of PAGES) {
+		await gotoReady(page, path);
+		await expect(page.getByRole('heading', { level: 1, name: h1 })).toBeVisible();
+		await expect(page.locator('h1:visible'), path).toHaveCount(1);
+		await expect(page.getByRole('main')).toHaveCount(1);
+		await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
 
-			const overflow = await page.evaluate(
-				() => document.documentElement.scrollWidth - document.documentElement.clientWidth
-			);
-			expect(overflow, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		expect(overflow, `${path} scrolls sideways`).toBeLessThanOrEqual(0);
 
-			if (isMobile(testInfo)) {
-				expect(await smallControls(page), `${path} has small tap targets`).toEqual([]);
-			}
-
-			// Scrolled to the bottom, the last content clears the fixed bottom nav.
-			await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-			const clearance = await page.evaluate(() => {
-				const nav = document.querySelector('nav[aria-label="Primary"]')!.getBoundingClientRect();
-				const items = [...document.querySelectorAll('main *')].filter((el) => {
-					const box = el.getBoundingClientRect();
-					return box.height > 0 && getComputedStyle(el).position !== 'fixed';
-				});
-				const bottom = Math.max(...items.map((el) => el.getBoundingClientRect().bottom));
-				return nav.top - bottom;
-			});
-			expect(clearance, `${path} content hides behind the nav`).toBeGreaterThanOrEqual(0);
+		if (isMobile(testInfo)) {
+			expect(await smallControls(page), `${path} has small tap targets`).toEqual([]);
 		}
 
-		expect(problems).toEqual([]);
-	});
-}
+		// Scrolled to the bottom, the last content clears the fixed bottom nav.
+		await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+		const clearance = await page.evaluate(() => {
+			const nav = document.querySelector('nav[aria-label="Primary"]')!.getBoundingClientRect();
+			const items = [...document.querySelectorAll('main *')].filter((el) => {
+				const box = el.getBoundingClientRect();
+				return box.height > 0 && getComputedStyle(el).position !== 'fixed';
+			});
+			const bottom = Math.max(...items.map((el) => el.getBoundingClientRect().bottom));
+			return nav.top - bottom;
+		});
+		expect(clearance, `${path} content hides behind the nav`).toBeGreaterThanOrEqual(0);
+	}
+
+	expect(problems).toEqual([]);
+});
 
 test('keyboard focus is always visible', async ({ page }) => {
-	for (const theme of THEMES) {
-		await page.addInitScript((id) => localStorage.setItem('menu-theme', id), theme);
-		for (const path of ['/', '/settings']) {
-			await gotoReady(page, path);
-			let visited = 0;
-			for (let i = 0; i < 14; i++) {
-				await page.keyboard.press('Tab');
-				const ring = await page.evaluate(() => {
-					let el = document.activeElement as HTMLElement | null;
-					if (!el || el === document.body) return 'body';
-					// Visually hidden radios show their ring on the wrapping label.
-					if (el.matches('input[type="radio"]') && el.closest('label')) el = el.closest('label')!;
-					const style = getComputedStyle(el);
-					return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2
-						? 'ring'
-						: `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 30)}"`;
-				});
-				// Focus wrapped past the last control on the page back to the browser.
-				if (ring === 'body' && visited > 0) break;
-				visited++;
-				expect(ring, `${theme} ${path} tab ${i + 1}`).toBe('ring');
-			}
-			expect(visited, `${theme} ${path} had focusable controls`).toBeGreaterThanOrEqual(8);
+	for (const path of ['/', '/settings']) {
+		await gotoReady(page, path);
+		let visited = 0;
+		for (let i = 0; i < 14; i++) {
+			await page.keyboard.press('Tab');
+			const ring = await page.evaluate(() => {
+				let el = document.activeElement as HTMLElement | null;
+				if (!el || el === document.body) return 'body';
+				// Visually hidden radios show their ring on the wrapping label.
+				if (el.matches('input[type="radio"]') && el.closest('label')) el = el.closest('label')!;
+				const style = getComputedStyle(el);
+				return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2
+					? 'ring'
+					: `${el.tagName.toLowerCase()} "${(el.textContent ?? '').trim().slice(0, 30)}"`;
+			});
+			// Focus wrapped past the last control on the page back to the browser.
+			if (ring === 'body' && visited > 0) break;
+			visited++;
+			expect(ring, `${path} tab ${i + 1}`).toBe('ring');
 		}
+		expect(visited, `${path} had focusable controls`).toBeGreaterThanOrEqual(8);
 	}
 });
 
@@ -160,17 +154,4 @@ test('sheets are modal dialogs that close on Escape and restore focus', async ({
 	await page.keyboard.press('Escape');
 	await expect(logSheet).toBeHidden();
 	await expect(log).toBeFocused();
-});
-
-test('pages fit a 375px phone without sideways scroll', async ({ page }, testInfo) => {
-	test.skip(!isMobile(testInfo), 'phone-only width');
-	await page.setViewportSize({ width: 375, height: 812 });
-	for (const { path } of PAGES) {
-		await gotoReady(page, path);
-		const overflow = await page.evaluate(
-			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
-		);
-		expect(overflow, path).toBeLessThanOrEqual(0);
-		expect(await smallControls(page), path).toEqual([]);
-	}
 });

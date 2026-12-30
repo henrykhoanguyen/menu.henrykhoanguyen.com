@@ -4,11 +4,11 @@
 
 import {
 	TIMELINE_PAGE_SIZE,
+	addDaysIso,
 	buildMonthGrid,
 	gridRange,
 	isMealSlot,
 	isValidMealDate,
-	shiftDate,
 	todayIso,
 	type MealSlot,
 	type WeekStart
@@ -67,7 +67,7 @@ export const load: PageServerLoad = async ({ platform, locals, url }) => {
 	// on, so a week spanning two months (or years) always has all its meals.
 	const range =
 		span === 'week'
-			? { from: shiftDate(selectedDate, -6), to: shiftDate(selectedDate, 6) }
+			? { from: addDaysIso(selectedDate, -6), to: addDaysIso(selectedDate, 6) }
 			: gridRange(buildMonthGrid(month.year, month.month, weekStart));
 
 	const [page, dishes, timeline] = await Promise.all([

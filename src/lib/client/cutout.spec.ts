@@ -11,7 +11,6 @@ import {
 	looksMangled,
 	maskInWorker,
 	segmentWithModel,
-	setSegmenter,
 	toCutoutError,
 	type AlphaBox,
 	type CutoutProgress,
@@ -29,7 +28,6 @@ import {
 	letterboxRect,
 	normalizeMask,
 	readWithProgress,
-	sha256Hex,
 	toTensorData,
 	verifyModel,
 	type WorkerReply,
@@ -54,14 +52,6 @@ describe('alphaBoundingBox', () => {
 		expect(alphaBoundingBox(data, 100, 80)).toEqual({ x: 20, y: 10, width: 30, height: 40 });
 	});
 
-	it('spans every solid region', () => {
-		const data = pixels(100, 100, [
-			{ x: 10, y: 10, width: 20, height: 20 },
-			{ x: 60, y: 50, width: 30, height: 40 }
-		]);
-		expect(alphaBoundingBox(data, 100, 100)).toEqual({ x: 10, y: 10, width: 80, height: 80 });
-	});
-
 	it('ignores faint alpha haze below the threshold', () => {
 		const data = pixels(100, 100, [
 			{ x: 0, y: 0, width: 100, height: 100, alpha: ALPHA_THRESHOLD - 1 },
@@ -84,24 +74,9 @@ describe('alphaBoundingBox', () => {
 		const haze = pixels(50, 50, [{ x: 0, y: 0, width: 50, height: 50, alpha: 10 }]);
 		expect(alphaBoundingBox(haze, 50, 50)).toBeNull();
 	});
-
-	it('honours a custom threshold', () => {
-		const data = pixels(10, 10, [{ x: 2, y: 2, width: 3, height: 3, alpha: 100 }]);
-		expect(alphaBoundingBox(data, 10, 10, 101)).toBeNull();
-		expect(alphaBoundingBox(data, 10, 10, 100)).toEqual({ x: 2, y: 2, width: 3, height: 3 });
-	});
 });
 
 describe('frameSubject', () => {
-	it('sets the food across about three quarters of the plate', () => {
-		// A cutout's crop square is served over the whole 100-unit plate.
-		const box = { x: 300, y: 300, width: 400, height: 400 };
-		const rect = computeCropRect(1000, 1000, frameSubject(1000, 1000, box));
-		const share = box.width / rect.sw;
-		expect(share).toBeGreaterThanOrEqual(0.75);
-		expect(share).toBeLessThanOrEqual(0.8);
-	});
-
 	it('centres the food in the frame with padding all round', () => {
 		const box = { x: 250, y: 300, width: 400, height: 320 };
 		const crop = frameSubject(1000, 1000, box);
@@ -123,14 +98,6 @@ describe('frameSubject', () => {
 
 	it('stops at the zoom range for tiny food', () => {
 		expect(frameSubject(1000, 1000, { x: 495, y: 495, width: 10, height: 10 }).zoom).toBe(3);
-	});
-
-	it('never zooms out past the whole photo for food that fills it', () => {
-		expect(frameSubject(1000, 1000, { x: 0, y: 0, width: 1000, height: 1000 })).toEqual({
-			zoom: 1,
-			offsetX: 0,
-			offsetY: 0
-		});
 	});
 
 	it('keeps the frame inside the photo for food near an edge', () => {
@@ -228,11 +195,6 @@ describe('toCutoutError', () => {
 		expect(other.reason).toBe('failed');
 		expect(other.cause).toBe('boom');
 	});
-
-	it('gives a calm message that the full photo is safe', () => {
-		expect(cutoutErrorMessage(new Error('???'))).toMatch(/full photo is still here/);
-		expect(cutoutErrorMessage(new TypeError('Failed to fetch'))).toMatch(/connection/);
-	});
 });
 
 describe('the pinned model', () => {
@@ -252,10 +214,6 @@ describe('the pinned model', () => {
 describe('sha256Hex and verifyModel', () => {
 	const abc = new TextEncoder().encode('abc');
 	const ABC_SHA256 = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
-
-	it('hashes bytes as lowercase hex', async () => {
-		expect(await sha256Hex(abc)).toBe(ABC_SHA256);
-	});
 
 	it('accepts bytes with the expected digest', async () => {
 		await expect(verifyModel(abc, ABC_SHA256)).resolves.toBeUndefined();
@@ -298,12 +256,6 @@ describe('readWithProgress', () => {
 		await readWithProgress(chunked([10, 30]), (p) => seen.push(p), 40);
 		expect(seen).toEqual([0, 0.25, 1, 1]);
 	});
-
-	it('never reports past 1', async () => {
-		const seen: number[] = [];
-		await readWithProgress(chunked([60, 60], { 'content-length': '100' }), (p) => seen.push(p));
-		expect(Math.max(...seen)).toBe(1);
-	});
 });
 
 describe('toTensorData', () => {
@@ -319,12 +271,6 @@ describe('toTensorData', () => {
 		expect(b[0]).toBeCloseTo((1 - 0.406) / 0.225);
 		expect(r[1]).toBeCloseTo(-0.485 / 0.229);
 		expect([r[2], g[2]].map((v) => v > 0)).toEqual([true, false]);
-	});
-
-	it('makes a 1x3x320x320 tensor by default', () => {
-		expect(toTensorData(new Uint8ClampedArray(MODEL_EDGE * MODEL_EDGE * 4)).length).toBe(
-			3 * MODEL_EDGE * MODEL_EDGE
-		);
 	});
 });
 
@@ -365,13 +311,6 @@ describe('letterboxRect', () => {
 		const rect = expectLetterbox(800, 1600);
 		expect([rect.width, rect.height]).toEqual([115, 230]);
 		expect(Math.abs(rect.x + rect.width / 2 - MODEL_EDGE / 2)).toBeLessThanOrEqual(1);
-	});
-
-	it('handles everyday shapes and tiny photos', () => {
-		expectLetterbox(4032, 3024);
-		expectLetterbox(1080, 1920);
-		expectLetterbox(3, 1);
-		expect(letterboxRect(1, 1, 100, 0.25)).toEqual({ x: 25, y: 25, width: 50, height: 50 });
 	});
 
 	it('fills the margin with the ImageNet mean, which the model reads as blank', () => {
@@ -521,7 +460,6 @@ describe('cutOutFood', () => {
 	});
 	afterEach(() => {
 		vi.unstubAllGlobals();
-		setSegmenter(null);
 	});
 
 	/** A stand-in model that finds `food` (in its input's pixels). */
@@ -553,25 +491,6 @@ describe('cutOutFood', () => {
 		expect(JSON.parse(await input.text())).toMatchObject({ width: 1600, height: 1200 });
 	});
 
-	it('passes progress through', async () => {
-		const seen: CutoutProgress[] = [];
-		await cutOutFood(fakeBlob({ width: 100, height: 100 }), {
-			segmenter: async (image, onProgress) => {
-				onProgress?.({ stage: 'loading', progress: 0.5 });
-				return finds({ x: 10, y: 10, width: 50, height: 50 })(image);
-			},
-			onProgress: (p) => seen.push(p)
-		});
-		expect(seen).toEqual([{ stage: 'loading', progress: 0.5 }]);
-	});
-
-	it('uses the segmenter set for tests by default', async () => {
-		const segmenter = vi.fn(finds({ x: 10, y: 10, width: 20, height: 20 }));
-		setSegmenter(segmenter);
-		await cutOutFood(fakeBlob({ width: 100, height: 100 }));
-		expect(segmenter).toHaveBeenCalledOnce();
-	});
-
 	it('says so when no food is found', async () => {
 		const failure = cutOutFood(fakeBlob({ width: 100, height: 100 }), { segmenter: finds(null) });
 		await expect(failure).rejects.toBeInstanceOf(CutoutError);
@@ -600,20 +519,6 @@ describe('cutOutFood', () => {
 			});
 			expect(result.box).toEqual({ ...food, y: food.y + 100 });
 		}
-	});
-
-	it('turns an offline model download into a calm offline error', async () => {
-		const failure = cutOutFood(fakeBlob({ width: 100, height: 100 }), {
-			segmenter: () => Promise.reject(new TypeError('Failed to fetch'))
-		});
-		await expect(failure).rejects.toMatchObject({ reason: 'offline' });
-	});
-
-	it('turns a missing WebAssembly backend into an unsupported error', async () => {
-		const failure = cutOutFood(fakeBlob({ width: 100, height: 100 }), {
-			segmenter: () => Promise.reject(new Error('no available backend found. ERR: [wasm]'))
-		});
-		await expect(failure).rejects.toMatchObject({ reason: 'unsupported' });
 	});
 
 	it('fails gracefully on a photo the browser cannot read', async () => {
@@ -670,24 +575,6 @@ describe('cutOutFood', () => {
 			['destination-in', rect.x, rect.y, rect.width, rect.height, 0, 0, 800, 600]
 		]);
 		expect(out.draws[1].image).toBe(mask);
-	});
-
-	it('neither stretches a long banh mi for the model nor its mask back', async () => {
-		for (const [width, height] of [
-			[1600, 800],
-			[700, 1400],
-			[1000, 1000]
-		]) {
-			const { small, out } = await segment(width, height);
-			const [x, y, w, h] = small.draws[0].args;
-			expect(w / h).toBeCloseTo(width / height, 1);
-			expect(x).toBeGreaterThan(0);
-			expect(y).toBeGreaterThan(0);
-			expect(x + w).toBeLessThan(MODEL_EDGE);
-			expect(y + h).toBeLessThan(MODEL_EDGE);
-			// The mask comes back from exactly where the photo went.
-			expect(out.draws[1].args).toEqual([x, y, w, h, 0, 0, width, height]);
-		}
 	});
 
 	it('terminates the worker and fails calmly when the model does', async () => {

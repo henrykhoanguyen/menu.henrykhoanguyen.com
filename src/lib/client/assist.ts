@@ -6,6 +6,7 @@
 import { api, type ApiResult } from '$lib/api';
 import { SLOT_LABELS } from '$lib/calendar';
 import { MENU_LIMITS, checkLinkUrl, normalizeTagList, shortHost } from '$lib/menu';
+import { clampText, toDataUrl } from '$lib/text';
 import type { InferredDish } from '$lib/server/infer';
 import type { ImportReply, ImportedRecipe } from '$lib/server/recipe-import';
 import type { RecipeDetail, RecipeSearch, RecipeSummary } from '$lib/server/recipes';
@@ -64,14 +65,7 @@ export function importedPhoto(recipe: ImportedRecipe): Blob | null {
 
 // --- Photos for inference ---------------------------------------------------------
 
-async function toDataUrl(blob: Blob): Promise<string> {
-	const bytes = new Uint8Array(await blob.arrayBuffer());
-	let binary = '';
-	for (let i = 0; i < bytes.length; i += 0x8000) {
-		binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-	}
-	return `data:${blob.type};base64,${btoa(binary)}`;
-}
+const encode = async (blob: Blob) => toDataUrl(blob.type, new Uint8Array(await blob.arrayBuffer()));
 
 const fits = (blob: Blob) =>
 	INFERABLE.includes(blob.type) && Math.ceil(blob.size / 3) * 4 <= INFER_IMAGE_CHARS;
@@ -84,12 +78,12 @@ export async function preparePhotoForInfer(blob: Blob): Promise<string> {
 	for (const maxEdge of INFER_EDGES) {
 		try {
 			const { blob: small } = await compressImage(blob, { maxEdge, quality: INFER_QUALITY });
-			if (fits(small)) return toDataUrl(small);
+			if (fits(small)) return encode(small);
 		} catch {
 			break;
 		}
 	}
-	if (fits(blob)) return toDataUrl(blob);
+	if (fits(blob)) return encode(blob);
 	throw new Error(
 		INFERABLE.includes(blob.type)
 			? 'That photo is too large to read. Try a smaller one.'
@@ -148,8 +142,6 @@ const INGREDIENTS_HEADING = 'Ingredients:';
 /** A block this helper wrote earlier: the heading on its own line, then "- " lines. */
 const INGREDIENTS_BLOCK = /(?:^|\n)Ingredients:\n- /;
 
-const clip = (value: string, max: number) => value.trim().replace(/\s+/g, ' ').slice(0, max).trim();
-
 /**
  * The user's own notes followed by an "Ingredients:" list of measured lines.
  * An earlier list is replaced, not repeated; lines that would push the notes
@@ -164,7 +156,7 @@ export function formatIngredientsNote(
 	const room = MENU_LIMITS.notes - (own ? own.length + 2 : 0);
 	let block = '';
 	for (const raw of ingredientLines) {
-		const line = clip(raw, MENU_LIMITS.step);
+		const line = clampText(raw, MENU_LIMITS.step);
 		if (!line) continue;
 		const next = `${block || INGREDIENTS_HEADING}\n- ${line}`;
 		if (next.length > room) break;
@@ -182,7 +174,7 @@ export function formatIngredientsNote(
 export function mergeDraftIntoForm(form: FormFields, draft: AssistDraft): FormFields {
 	const tags = normalizeTagList(draft.ingredients);
 	const steps = draft.steps
-		.map((step) => clip(step, MENU_LIMITS.step))
+		.map((step) => clampText(step, MENU_LIMITS.step))
 		.filter(Boolean)
 		.slice(0, MENU_LIMITS.steps);
 	const links = [...form.links];
@@ -190,11 +182,11 @@ export function mergeDraftIntoForm(form: FormFields, draft: AssistDraft): FormFi
 		if (links.length >= MENU_LIMITS.links) break;
 		const checked = checkLinkUrl(link.url);
 		if (!checked.ok || links.some((l) => l.url === checked.url)) continue;
-		links.push({ label: clip(link.label, MENU_LIMITS.linkLabel), url: checked.url });
+		links.push({ label: clampText(link.label, MENU_LIMITS.linkLabel), url: checked.url });
 	}
 	return {
-		name: clip(draft.name, MENU_LIMITS.name) || form.name,
-		label: clip(draft.label, MENU_LIMITS.label) || form.label,
+		name: clampText(draft.name, MENU_LIMITS.name) || form.name,
+		label: clampText(draft.label, MENU_LIMITS.label) || form.label,
 		tags: tags.length ? tags : [...form.tags],
 		notes: formatIngredientsNote(
 			draft.ingredientLines,

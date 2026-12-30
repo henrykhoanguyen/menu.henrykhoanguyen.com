@@ -121,7 +121,7 @@ export class TestD1 {
 }
 
 /** Every migration file, in the order wrangler applies them (0001_, 0002_, ...). */
-export function migrationFiles(): string[] {
+function migrationFiles(): string[] {
 	return readdirSync(MIGRATIONS_DIR)
 		.filter((name) => name.endsWith('.sql'))
 		.sort();

@@ -47,7 +47,6 @@ export function createRateLimiter(options: {
 export type TtlCache<T> = {
 	get(key: string, now: number): T | undefined;
 	set(key: string, value: T, now: number): void;
-	readonly size: number;
 	clear(): void;
 };
 
@@ -74,9 +73,6 @@ export function createTtlCache<T>(options: { ttlMs: number; maxEntries: number }
 				if (oldest === undefined) break;
 				entries.delete(oldest);
 			}
-		},
-		get size() {
-			return entries.size;
 		},
 		clear() {
 			entries.clear();

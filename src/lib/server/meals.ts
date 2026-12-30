@@ -18,14 +18,22 @@ import {
 } from '$lib/calendar';
 import { getPlate, isValidPlateShape } from '$lib/plates';
 import { fail, ok, type Result, type SessionUser } from './auth';
-import { PHOTO_COLUMNS, photoUrl, toPhoto, type Photo, type PhotoRow } from './dishes';
+import {
+	PHOTO_COLUMNS,
+	dishInHousehold,
+	dishNotFound,
+	photoUrl,
+	toPhoto,
+	type Photo,
+	type PhotoRow
+} from './dishes';
+import { deleteObjects } from './r2';
 import { bumpHouseholdSyncVersion } from './sync';
 
-export const MEAL_NOTE_MAX = 1000;
-export const TIMELINE_DEFAULT_LIMIT = TIMELINE_PAGE_SIZE;
-export const TIMELINE_MAX_LIMIT = 100;
+const MEAL_NOTE_MAX = 1000;
+const TIMELINE_MAX_LIMIT = 100;
 /** A range query covers a month grid; anything much longer is a mistake. */
-export const MAX_RANGE_DAYS = 400;
+const MAX_RANGE_DAYS = 400;
 
 export type DishSummary = {
 	id: string;
@@ -166,7 +174,7 @@ export type MealQuery =
 /** Where a timeline page ends: the last meal's sort key. */
 export type Cursor = { mealDate: string; rank: number; createdAt: string; id: string };
 
-export function encodeCursor(meal: MealLog): string {
+function encodeCursor(meal: MealLog): string {
 	return [meal.mealDate, MEAL_SLOTS.indexOf(meal.slot), meal.createdAt, meal.id].join('~');
 }
 
@@ -198,7 +206,7 @@ export function parseMealQuery(params: URLSearchParams): Result<MealQuery> {
 
 	if (params.get('mode') === 'timeline') {
 		const rawLimit = text('limit');
-		let limit = TIMELINE_DEFAULT_LIMIT;
+		let limit = TIMELINE_PAGE_SIZE;
 		if (rawLimit !== undefined) {
 			limit = /^\d+$/.test(rawLimit) ? Number(rawLimit) : NaN;
 			if (!Number.isSafeInteger(limit) || limit < 1) {
@@ -351,16 +359,7 @@ export function parseMealInput(
 }
 
 const needsSomething = () => fail(400, 'Pick a dish or write what you ate.');
-const dishNotFound = () => fail(404, 'That dish is not on your menu.');
-const mealNotFound = () => fail(404, 'That meal is not in your calendar.');
-
-async function dishInHousehold(db: D1Database, householdId: string, dishId: string) {
-	const row = await db
-		.prepare('SELECT id FROM dishes WHERE id = ? AND household_id = ?')
-		.bind(dishId, householdId)
-		.first();
-	return row !== null;
-}
+export const mealNotFound = () => fail(404, 'That meal is not in your calendar.');
 
 // --- Writes -----------------------------------------------------------------
 
@@ -475,14 +474,10 @@ export async function deleteMeal(
 		.run();
 	if (!removed.meta.changes) return mealNotFound();
 	await bumpHouseholdSyncVersion(db, householdId);
-	if (bucket && photos.length) {
-		try {
-			await bucket.delete(photos.map((p) => p.r2_key));
-		} catch (err) {
-			// The rows are gone, so the objects are unreachable; log and move on.
-			console.error('R2 cleanup failed for meal', mealId, err);
-		}
-	}
+	await deleteObjects(
+		bucket,
+		photos.map((p) => p.r2_key)
+	);
 	return ok({ deleted: true });
 }
 

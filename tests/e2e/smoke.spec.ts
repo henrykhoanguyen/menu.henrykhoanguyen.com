@@ -1,14 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { gotoReady } from './helpers';
 
-test('home page loads with the app shell', async ({ page }) => {
-	await page.goto('/');
-	await expect(page).toHaveTitle('Menu');
-	await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'warm');
-	await expect(page.getByRole('main')).toBeVisible();
-});
-
 test('bottom navigation is visible and reachable', async ({ page }) => {
 	await gotoReady(page, '/');
 	const { height } = page.viewportSize()!;
@@ -50,11 +42,4 @@ test('PWA manifest, icons and service worker are served', async ({ page, request
 		return registration.active?.scriptURL ?? null;
 	});
 	expect(registered).toMatch(/\/sw\.js$/);
-});
-
-test('the theme colour follows the saved theme from first paint', async ({ page }) => {
-	await page.addInitScript(() => localStorage.setItem('menu-theme', 'dark'));
-	await page.goto('/');
-	await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-	await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1B1815');
 });

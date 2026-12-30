@@ -5,12 +5,13 @@
 // household_id, which comes from the session, never from the request.
 
 import type { Cookies } from '@sveltejs/kit';
+import { collapse } from '$lib/text';
 import { generateToken, hashPassword, sha256Hex, verifyPassword } from './crypto';
 
 export const SESSION_COOKIE = 'menu_session';
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const MIN_PASSWORD_LENGTH = 8;
+const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 512;
 
 export type SessionUser = NonNullable<App.Locals['user']>;
@@ -58,7 +59,7 @@ const INVALID_IDENTIFIER =
 
 function cleanName(value: unknown, max = 80): string | null {
 	if (typeof value !== 'string') return null;
-	const name = value.trim().replace(/\s+/g, ' ');
+	const name = collapse(value);
 	return name.length >= 1 && name.length <= max ? name : null;
 }
 

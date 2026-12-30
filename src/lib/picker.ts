@@ -25,11 +25,11 @@ export type PickOptions = PickFilter & {
 };
 
 /** Weight of a dish that has never been cooked: the most likely to come up. */
-export const NEVER_COOKED_WEIGHT = 6;
+const NEVER_COOKED_WEIGHT = 6;
 /** Every dish keeps at least this weight, so last night's dinner can still win. */
 export const MIN_WEIGHT = 1;
 /** Days for the weight to climb from the floor to just under "never cooked". */
-export const WEIGHT_RAMP_DAYS = 60;
+const WEIGHT_RAMP_DAYS = 60;
 
 /** Dishes matching the label and ingredient tag (either may be empty). */
 export function filterCandidates<T extends PickableDish>(
@@ -87,16 +87,4 @@ export function pickRandomDish<T extends PickableDish>(
 		if (roll < 0) return candidates[i];
 	}
 	return candidates[candidates.length - 1];
-}
-
-/** A small seeded random source (mulberry32), for tests and repeatable picks. */
-export function seededRng(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let t = state;
-		t = Math.imul(t ^ (t >>> 15), t | 1);
-		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-	};
 }

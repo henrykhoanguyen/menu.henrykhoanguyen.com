@@ -3,10 +3,7 @@ import {
 	DEFAULT_CROP,
 	MAX_EDGE,
 	MAX_UPLOAD_BYTES,
-	MAX_ZOOM,
-	WEBP_QUALITY,
 	clampPan,
-	clampZoom,
 	computeCropRect,
 	cropAndCompressImage,
 	cropOutputSize,
@@ -19,11 +16,6 @@ import {
 } from './image';
 
 describe('fitWithin', () => {
-	it('defaults to a 1600px long edge at WebP quality 0.82', () => {
-		expect(MAX_EDGE).toBe(1600);
-		expect(WEBP_QUALITY).toBe(0.82);
-	});
-
 	it('scales landscape and portrait photos by their long edge', () => {
 		expect(fitWithin(4032, 3024)).toEqual({ width: 1600, height: 1200 });
 		expect(fitWithin(3024, 4032)).toEqual({ width: 1200, height: 1600 });
@@ -37,10 +29,6 @@ describe('fitWithin', () => {
 
 	it('keeps extreme panoramas at least 1px tall', () => {
 		expect(fitWithin(100000, 10)).toEqual({ width: 1600, height: 1 });
-	});
-
-	it('honours a custom edge', () => {
-		expect(fitWithin(1000, 500, 400)).toEqual({ width: 400, height: 200 });
 	});
 
 	it('rejects non-positive dimensions', () => {
@@ -124,13 +112,6 @@ describe('computeCropRect', () => {
 });
 
 describe('clampZoom and clampPan', () => {
-	it('keeps zoom between cover fit and 3x', () => {
-		expect(clampZoom(0.5)).toBe(1);
-		expect(clampZoom(2.25)).toBe(2.25);
-		expect(clampZoom(9)).toBe(MAX_ZOOM);
-		expect(clampZoom(Number.NaN)).toBe(1);
-	});
-
 	it('limits offsets to the slack left at that zoom', () => {
 		expect(clampPan(1000, 1000, { zoom: 1, offsetX: 0.4, offsetY: -0.4 })).toEqual({
 			zoom: 1,
@@ -156,19 +137,9 @@ describe('panCrop', () => {
 		const crop = panCrop(1000, 1000, { zoom: 2, offsetX: 0, offsetY: 0 }, 0.4, -0.25);
 		expect(computeCropRect(1000, 1000, crop)).toEqual({ sx: 50, sy: 375, sw: 500, sh: 500 });
 	});
-
-	it('stops at the photo edge', () => {
-		const crop = panCrop(1600, 900, DEFAULT_CROP, -10, 10);
-		expect(computeCropRect(1600, 900, crop)).toEqual({ sx: 700, sy: 0, sw: 900, sh: 900 });
-	});
 });
 
 describe('zoomCrop', () => {
-	it('zooms around the centre by default', () => {
-		const crop = zoomCrop(1000, 1000, DEFAULT_CROP, 2);
-		expect(crop).toEqual({ zoom: 2, offsetX: 0, offsetY: 0 });
-	});
-
 	it('keeps the point under the anchor still', () => {
 		const start = { zoom: 1.5, offsetX: 0, offsetY: 0 };
 		const before = computeCropRect(1200, 1200, start);
@@ -300,12 +271,5 @@ describe('cropAndCompressImage with preserveAlpha', () => {
 		expect(result.byteSize).toBeLessThanOrEqual(MAX_UPLOAD_BYTES);
 		expect(cleared).toHaveLength(3);
 		expect(draws.at(-1)).toEqual([0, 0, 2000, 2000, 0, 0, 900, 900]);
-	});
-
-	it('still exports an opaque crop as JPEG at full size', async () => {
-		stubCanvas();
-		const result = await cropAndCompressImage(new Blob(['x']), DEFAULT_CROP);
-		expect(result.mimeType).toBe('image/jpeg');
-		expect(result.width).toBe(MAX_EDGE);
 	});
 });

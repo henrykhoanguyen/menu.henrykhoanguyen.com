@@ -5,7 +5,7 @@
 // A food cutout keeps its transparency: WebP with alpha, or PNG, never JPEG.
 
 export const MAX_EDGE = 1600;
-export const WEBP_QUALITY = 0.82;
+const WEBP_QUALITY = 0.82;
 /** The server's upload cap; a transparent export shrinks until it fits. */
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 

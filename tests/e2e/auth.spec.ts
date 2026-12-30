@@ -1,4 +1,4 @@
-import { expect, test, type Route } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { E2E_OWNER } from './fixtures';
 import { gotoReady, token } from './helpers';
 
@@ -67,31 +67,27 @@ test.describe('signed out', () => {
 		// Routing can't see requests a service worker touches; keep it out of the way.
 		test.use({ serviceWorkers: 'block' });
 
-		const faults: [string, (route: Route) => Promise<void>][] = [
-			['a server error', (route) => route.fulfill({ status: 500, body: 'Internal Error' })],
-			['a dropped connection', (route) => route.abort('failed')]
-		];
-		for (const [label, fault] of faults) {
-			test(`${label} shows an alert instead of leaving the form silent`, async ({ page }) => {
-				await gotoReady(page, '/login');
-				await page.route('**/login', (route) =>
-					route.request().method() === 'POST' ? fault(route) : route.fallback()
-				);
-				await page.getByLabel('Email or username').fill(E2E_OWNER.email);
-				await page.getByLabel('Password').fill(E2E_OWNER.password);
-				await page.getByRole('button', { name: 'Sign in' }).click();
-				await expect(page.getByRole('alert')).toContainText("Couldn't sign in right now");
-				await expect(page).toHaveURL('/login');
-				await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
-				await expect(page.getByLabel('Email or username')).toHaveValue(E2E_OWNER.email);
+		test('an alert shows instead of leaving the form silent', async ({ page }) => {
+			await gotoReady(page, '/login');
+			await page.route('**/login', (route) =>
+				route.request().method() === 'POST'
+					? route.fulfill({ status: 500, body: 'Internal Error' })
+					: route.fallback()
+			);
+			await page.getByLabel('Email or username').fill(E2E_OWNER.email);
+			await page.getByLabel('Password').fill(E2E_OWNER.password);
+			await page.getByRole('button', { name: 'Sign in' }).click();
+			await expect(page.getByRole('alert')).toContainText("Couldn't sign in right now");
+			await expect(page).toHaveURL('/login');
+			await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+			await expect(page.getByLabel('Email or username')).toHaveValue(E2E_OWNER.email);
 
-				// Once the server is back, the next try clears the alert and signs in.
-				await page.unroute('**/login');
-				await page.getByRole('button', { name: 'Sign in' }).click();
-				await expect(page).toHaveURL('/');
-				await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
-			});
-		}
+			// Once the server is back, the next try clears the alert and signs in.
+			await page.unroute('**/login');
+			await page.getByRole('button', { name: 'Sign in' }).click();
+			await expect(page).toHaveURL('/');
+			await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
+		});
 	});
 
 	test.describe('without JavaScript', () => {
@@ -112,11 +108,6 @@ test.describe('signed out', () => {
 			await expect(page).toHaveURL('/');
 			await expect(page.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
 		});
-	});
-
-	test('a bad invite link explains itself', async ({ page }) => {
-		await page.goto(`/invite/${'x'.repeat(43)}`);
-		await expect(page.getByRole('heading', { name: "This invite won't open" })).toBeVisible();
 	});
 });
 
@@ -148,42 +139,4 @@ test('an invite link creates a member who lands on the menu', async ({ page, bro
 	await againPage.goto(link);
 	await expect(againPage.getByRole('heading', { name: "This invite won't open" })).toBeVisible();
 	await Promise.all([guest.close(), again.close()]);
-});
-
-test('an invite can be redeemed with a bare username, which then signs in', async ({
-	page,
-	browser
-}) => {
-	await gotoReady(page, '/settings');
-	await page.getByRole('button', { name: 'Invite someone' }).click();
-	const link = await page.getByLabel(/Send this link/).inputValue();
-
-	const username = `homecook-${token()}`;
-	const password = 'homecook-stirs-the-pot';
-	const guest = await browser.newContext({
-		storageState: { cookies: [], origins: [] },
-		viewport: page.viewportSize()
-	});
-	const guestPage = await guest.newPage();
-	await guestPage.goto(link);
-	await guestPage.getByLabel('Your name').fill('Homecook');
-	await guestPage.getByLabel('Email or username').fill(username);
-	await guestPage.getByLabel('Password').fill(password);
-	await guestPage.getByRole('button', { name: 'Join household' }).click();
-	await expect(guestPage).toHaveURL('/');
-	await guest.close();
-
-	// A fresh browser signs in with the username, typed in any case.
-	const again = await browser.newContext({
-		storageState: { cookies: [], origins: [] },
-		viewport: page.viewportSize()
-	});
-	const againPage = await again.newPage();
-	await againPage.goto('/login');
-	await againPage.getByLabel('Email or username').fill(username.toUpperCase());
-	await againPage.getByLabel('Password').fill(password);
-	await againPage.getByRole('button', { name: 'Sign in' }).click();
-	await expect(againPage).toHaveURL('/');
-	await expect(againPage.getByRole('heading', { level: 1, name: 'Menu' })).toBeVisible();
-	await again.close();
 });

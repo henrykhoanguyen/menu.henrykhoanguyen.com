@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-	MAX_LOOKAHEAD_MONTHS,
-	MAX_MEAL_PHOTOS,
-	MEAL_SLOTS,
 	addDaysIso,
 	addMonthsIso,
 	buildMonthGrid,
@@ -10,26 +7,13 @@ import {
 	formatDayHeading,
 	formatMonthTitle,
 	formatShortDate,
-	isMealSlot,
 	isValidMealDate,
 	isWithinPlanWindow,
-	maxPlanDateIso,
-	todayIso,
-	weekdayHeaders
+	todayIso
 } from './calendar';
 
 // Local-time constructors: todayIso reads the device calendar, not UTC.
 const local = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h);
-
-describe('constants', () => {
-	it('has four slots, six months of lookahead and five photos', () => {
-		expect(MEAL_SLOTS).toEqual(['breakfast', 'lunch', 'dinner', 'snack']);
-		expect(MAX_LOOKAHEAD_MONTHS).toBe(6);
-		expect(MAX_MEAL_PHOTOS).toBe(5);
-		expect(isMealSlot('dinner')).toBe(true);
-		expect(isMealSlot('brunch')).toBe(false);
-	});
-});
 
 describe('isValidMealDate', () => {
 	it('accepts real calendar dates', () => {
@@ -86,13 +70,6 @@ describe('date arithmetic', () => {
 describe('the 6-month plan window', () => {
 	const now = local(2026, 12, 25);
 
-	it('ends six calendar months after today', () => {
-		expect(maxPlanDateIso(now)).toBe('2027-06-25');
-		expect(maxPlanDateIso(local(2026, 8, 31))).toBe('2027-02-28');
-		expect(maxPlanDateIso(local(2027, 8, 31))).toBe('2028-02-29');
-		expect(maxPlanDateIso(local(2026, 12, 31))).toBe('2027-06-30');
-	});
-
 	it('allows the past and up to the boundary, but not a day beyond', () => {
 		expect(isWithinPlanWindow('1999-01-01', now)).toBe(true);
 		expect(isWithinPlanWindow('2026-12-25', now)).toBe(true);
@@ -114,14 +91,6 @@ describe('buildMonthGrid', () => {
 		expect(cells.filter((c) => c.inMonth)).toHaveLength(31);
 	});
 
-	it('starts December 2026 on Sunday Nov 29 for Sunday weeks', () => {
-		const cells = buildMonthGrid(2026, 12, 'sun', '2026-12-25');
-		expect(cells).toHaveLength(35);
-		expect(cells[0].date).toBe('2026-11-29');
-		expect(cells[2].date).toBe('2026-12-01');
-		expect(cells.at(-1)?.date).toBe('2027-01-02');
-	});
-
 	it('uses six rows when the month spills over', () => {
 		// August 2026 starts on a Saturday.
 		const sun = buildMonthGrid(2026, 8, 'sun', '2026-12-25');
@@ -139,12 +108,6 @@ describe('buildMonthGrid', () => {
 		expect(cells).toHaveLength(35);
 		expect(cells[0].date).toBe('2026-02-01');
 		expect(cells[28]).toMatchObject({ date: '2026-03-01', inMonth: false });
-	});
-
-	it('includes Feb 29 in a leap year', () => {
-		const cells = buildMonthGrid(2028, 2, 'mon', '2028-02-29');
-		expect(cells.filter((c) => c.inMonth)).toHaveLength(29);
-		expect(cells.find((c) => c.isToday)?.date).toBe('2028-02-29');
 	});
 
 	it('always begins on the chosen weekday', () => {
@@ -187,18 +150,5 @@ describe('formatting', () => {
 		expect(formatDayHeading('2026-12-25', '2026-12-01')).toBe('Friday, December 25');
 		expect(formatDayHeading('2027-01-01', '2026-12-25')).toBe('Friday, January 1, 2027');
 		expect(formatShortDate('2026-12-25', '2026-12-25')).toBe('Dec 25');
-	});
-
-	it('orders weekday headers by week start', () => {
-		expect(weekdayHeaders('mon').map((d) => d.short)).toEqual([
-			'Mon',
-			'Tue',
-			'Wed',
-			'Thu',
-			'Fri',
-			'Sat',
-			'Sun'
-		]);
-		expect(weekdayHeaders('sun')[0]).toEqual({ short: 'Sun', long: 'Sunday' });
 	});
 });

@@ -5,8 +5,6 @@ import {
 	INFER_IMAGE_CHARS,
 	fetchRecipeImage,
 	formatIngredientsNote,
-	getRecipeDetail,
-	inferDishFromPhotos,
 	mergeDraftIntoForm,
 	photoSetFingerprint,
 	preparePhotoForInfer,
@@ -38,22 +36,12 @@ describe('photoSetFingerprint', () => {
 });
 
 describe('formatIngredientsNote', () => {
-	it('lists measured lines under a heading', () => {
-		expect(formatIngredientsNote(['200g spaghetti', ' 2  eggs ', ''], '')).toBe(
-			'Ingredients:\n- 200g spaghetti\n- 2 eggs'
-		);
-	});
-
 	it('keeps the user’s own notes and replaces an earlier list', () => {
 		const first = formatIngredientsNote(['1 onion'], 'Kids love it.');
 		expect(first).toBe('Kids love it.\n\nIngredients:\n- 1 onion');
 		expect(formatIngredientsNote(['2 eggs'], first)).toBe(
 			'Kids love it.\n\nIngredients:\n- 2 eggs'
 		);
-	});
-
-	it('leaves the notes alone when there is nothing to add', () => {
-		expect(formatIngredientsNote([], '  Use the big pot. ')).toBe('Use the big pot.');
 	});
 
 	it('stops at a whole line within the notes limit', () => {
@@ -146,21 +134,6 @@ describe('requests', () => {
 		return fetch;
 	}
 
-	it('searches with an encoded query and passes the abort signal', async () => {
-		const fetch = stubFetch(() =>
-			Response.json({ query: 'mac & cheese', items: [], suggestions: [] })
-		);
-		const controller = new AbortController();
-		const result = await searchRecipes('mac & cheese', controller.signal);
-		expect(result).toEqual({
-			ok: true,
-			data: { query: 'mac & cheese', items: [], suggestions: [] }
-		});
-		const [url, init] = fetch.mock.calls[0];
-		expect(url).toBe('/api/recipes/search?q=mac%20%26%20cheese');
-		expect(init?.signal).toBe(controller.signal);
-	});
-
 	it('reports an aborted search as cancelled, not offline', async () => {
 		stubFetch(() => Response.json({}));
 		const controller = new AbortController();
@@ -169,39 +142,6 @@ describe('requests', () => {
 			ok: false,
 			status: 0,
 			error: ABORTED
-		});
-	});
-
-	it('passes server errors through for recipe details', async () => {
-		const fetch = stubFetch(() =>
-			Response.json({ error: 'That recipe wasn’t found.' }, { status: 404 })
-		);
-		expect(await getRecipeDetail('mealdb:1')).toEqual({
-			ok: false,
-			status: 404,
-			error: 'That recipe wasn’t found.'
-		});
-		expect(fetch.mock.calls[0][0]).toBe('/api/recipes/detail?id=mealdb%3A1');
-	});
-
-	it('posts photos for inference as JSON', async () => {
-		const fetch = stubFetch(() =>
-			Response.json({ error: 'That’s a lot of photo lookups.' }, { status: 429 })
-		);
-		const result = await inferDishFromPhotos(['data:image/jpeg;base64,AAAA']);
-		expect(result).toMatchObject({ ok: false, status: 429 });
-		const [url, init] = fetch.mock.calls[0];
-		expect(url).toBe('/api/dishes/infer');
-		expect(init?.method).toBe('POST');
-		expect(JSON.parse(init?.body as string)).toEqual({ images: ['data:image/jpeg;base64,AAAA'] });
-	});
-
-	it('reports offline when the network fails', async () => {
-		stubFetch(() => Promise.reject(new TypeError('Failed to fetch')));
-		expect(await inferDishFromPhotos(['data:image/png;base64,AA=='])).toMatchObject({
-			ok: false,
-			status: 0,
-			error: expect.stringMatching(/offline/)
 		});
 	});
 

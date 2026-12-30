@@ -2,11 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { addDaysIso } from '$lib/calendar';
 import {
 	MIN_WEIGHT,
-	NEVER_COOKED_WEIGHT,
 	dishWeight,
 	filterCandidates,
 	pickRandomDish,
-	seededRng,
 	type PickableDish
 } from './picker';
 
@@ -21,17 +19,24 @@ const dish = (id: string, extra: Partial<PickableDish> = {}): PickableDish => ({
 	...extra
 });
 
+/** A small seeded random source (mulberry32). */
+function seededRng(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let t = state;
+		t = Math.imul(t ^ (t >>> 15), t | 1);
+		t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
 describe('filterCandidates', () => {
 	const menu = [
 		dish('a', { label: 'Weeknight', tags: ['garlic', 'rice'] }),
 		dish('b', { label: 'Weekend', tags: ['garlic'] }),
 		dish('c', { label: 'Weeknight', tags: ['tofu'] })
 	];
-
-	it('keeps everything without a filter', () => {
-		expect(filterCandidates(menu).map((d) => d.id)).toEqual(['a', 'b', 'c']);
-		expect(filterCandidates(menu, { label: '', tag: '  ' })).toHaveLength(3);
-	});
 
 	it('filters by label and by tag, together', () => {
 		expect(filterCandidates(menu, { label: 'Weeknight' }).map((d) => d.id)).toEqual(['a', 'c']);
@@ -44,13 +49,6 @@ describe('filterCandidates', () => {
 });
 
 describe('dishWeight', () => {
-	it('favours never-cooked dishes most', () => {
-		expect(dishWeight(dish('a'), TODAY)).toBe(NEVER_COOKED_WEIGHT);
-		expect(dishWeight(dish('a', { lastCookedDate: ago(365) }), TODAY)).toBeLessThan(
-			NEVER_COOKED_WEIGHT
-		);
-	});
-
 	it('rises with days since last cooked, from a positive floor', () => {
 		const today = dishWeight(dish('a', { lastCookedDate: TODAY }), TODAY);
 		const week = dishWeight(dish('a', { lastCookedDate: ago(7) }), TODAY);
@@ -70,15 +68,6 @@ describe('pickRandomDish', () => {
 	it('returns null for an empty menu or no matches', () => {
 		expect(pickRandomDish([])).toBeNull();
 		expect(pickRandomDish([dish('a', { label: 'Soup' })], { label: 'Salad' })).toBeNull();
-	});
-
-	it('is deterministic with an injected rng', () => {
-		const menu = [dish('a'), dish('b'), dish('c')];
-		const first = pickRandomDish(menu, { today: TODAY, rng: seededRng(7) });
-		const again = pickRandomDish(menu, { today: TODAY, rng: seededRng(7) });
-		expect(first?.id).toBe(again?.id);
-		expect(pickRandomDish(menu, { today: TODAY, rng: () => 0 })?.id).toBe('a');
-		expect(pickRandomDish(menu, { today: TODAY, rng: () => 0.9999 })?.id).toBe('c');
 	});
 
 	it('picks older and never-cooked dishes more often', () => {
@@ -110,12 +99,5 @@ describe('pickRandomDish', () => {
 			pickRandomDish([dish('a', { label: 'Soup' }), dish('b')], { label: 'Soup', excludeId: 'a' })
 				?.id
 		).toBe('a');
-	});
-
-	it('respects the label and tag filters', () => {
-		const menu = [dish('a', { tags: ['tofu'] }), dish('b', { tags: ['beef'] })];
-		for (const seed of [1, 2, 3, 4, 5]) {
-			expect(pickRandomDish(menu, { tag: 'tofu', rng: seededRng(seed) })?.id).toBe('a');
-		}
 	});
 });

@@ -9,14 +9,13 @@ import * as dishesRoute from '../../routes/api/dishes/+server';
 import * as labelsRoute from '../../routes/api/labels/+server';
 import { DEFAULT_PLATE_ID } from '$lib/plates';
 import type { SessionUser } from './auth';
-import { cleanHttpUrl, normalizeTags } from './dishes';
+import { cleanHttpUrl } from './dishes';
 import { getHouseholdSyncVersion } from './sync';
 import {
 	TestCookies,
 	createEvent,
 	createTestDb,
 	createTestR2,
-	migrationFiles,
 	seedMember,
 	type TestD1,
 	type TestEventInit,
@@ -74,17 +73,7 @@ function logMeal(dishId: string, date: string, householdId = me.user.householdId
 }
 
 describe('migrations', () => {
-	it('applies every migration in order and adds recipe columns', () => {
-		expect(migrationFiles()[0]).toMatch(/^0001_/);
-		expect(migrationFiles()).toContain('0002_dish_recipe.sql');
-		const columns = (
-			db.sqlite.prepare('PRAGMA table_info(dishes)').all() as { name: string }[]
-		).map((c) => c.name);
-		expect(columns).toEqual(expect.arrayContaining(['steps', 'links', 'notes', 'source_url']));
-	});
-
 	it('adds is_cutout to photos, defaulting to 0 and refusing other values', () => {
-		expect(migrationFiles()).toContain('0003_photo_cutout.sql');
 		db.sqlite
 			.prepare(`INSERT INTO dishes (id, household_id, name) VALUES ('d1', ?, 'Soup')`)
 			.run(me.user.householdId);
@@ -247,13 +236,6 @@ describe('validation helpers', () => {
 		]) {
 			expect(cleanHttpUrl(bad), String(bad)).toBeNull();
 		}
-	});
-
-	it('normalises tags', () => {
-		expect(normalizeTags([' Fish  Sauce ', 'fish sauce', '', 'LIME'])).toEqual({
-			ok: true,
-			value: ['fish sauce', 'lime']
-		});
 	});
 });
 

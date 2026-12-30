@@ -5,7 +5,9 @@
 
 import { json } from '@sveltejs/kit';
 import { MENU_LIMITS, cleanTag } from '$lib/menu';
+import { clampText, collapse, textList } from '$lib/text';
 import { fail, ok, type Result } from './auth';
+import { readTextCapped } from './body';
 import { apiError } from './http';
 import { createRateLimiter, tooManyRequests } from './throttle';
 
@@ -50,7 +52,7 @@ export function resetInferState(): void {
 	limiter.reset();
 }
 
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+export const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // --- Request validation -----------------------------------------------------
 
@@ -74,27 +76,13 @@ export function parseInferImages(body: unknown): Result<string[]> {
 
 // --- Model output -----------------------------------------------------------
 
-const collapse = (value: string) => value.trim().replace(/\s+/g, ' ');
-
-function clampText(value: unknown, max: number): string {
-	if (typeof value !== 'string') return '';
-	return collapse(value).slice(0, max).trim();
-}
-
-function textList(value: unknown): string[] {
-	if (!Array.isArray(value)) return [];
-	return value.filter((item): item is string => typeof item === 'string');
-}
-
 /** Leading "1.", "2)", "Step 3:" or bullet markers, as a model may number its steps. */
 export const STEP_PREFIX = /^(?:step\s*\d+\s*[.):-]?\s*|\d+\s*(?:[.):]|\s-)(?!\d)\s*|[-*•]\s+)/i;
 
 export function cleanSteps(items: readonly string[]): string[] {
 	const steps: string[] = [];
 	for (const item of items) {
-		const step = collapse(collapse(item).replace(STEP_PREFIX, ''))
-			.slice(0, MENU_LIMITS.step)
-			.trim();
+		const step = clampText(collapse(item).replace(STEP_PREFIX, ''), MENU_LIMITS.step);
 		if (step) steps.push(step);
 		if (steps.length === MENU_LIMITS.steps) break;
 	}
@@ -255,13 +243,13 @@ export async function handleInferRequest(
 
 	const declared = Number(request.headers.get('content-length') ?? 0);
 	if (declared > INFER_LIMITS.bodyBytes) return apiError(400, 'Those photos are too large.');
-	let text: string;
+	let text: string | null;
 	try {
-		text = await request.text();
+		text = await readTextCapped(request, INFER_LIMITS.bodyBytes);
 	} catch {
 		return apiError(400, 'The request couldn’t be read.');
 	}
-	if (text.length > INFER_LIMITS.bodyBytes) return apiError(400, 'Those photos are too large.');
+	if (text === null) return apiError(400, 'Those photos are too large.');
 	let body: unknown;
 	try {
 		body = JSON.parse(text);

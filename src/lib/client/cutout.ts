@@ -9,8 +9,8 @@
 // The cutout comes back as a transparent PNG padded to a square, plus a
 // PhotoCrop that centres the food in the plate's well with room to spare.
 //
-// Tests swap the model for a stand-in with setSegmenter, or, in the browser,
-// by defining window.__MENU_CUTOUT_SEGMENTER__ before the page loads.
+// Tests swap the model for a stand-in with the `segmenter` option, or, in the
+// browser, by defining window.__MENU_CUTOUT_SEGMENTER__ before the page loads.
 
 import {
 	clampPan,
@@ -33,11 +33,11 @@ import {
  * The photo the cutout keeps, at most this many pixels on its long edge. The
  * model itself reads a 320px copy; its mask is scaled back up to this size.
  */
-export const CUTOUT_EDGE = 1600;
+const CUTOUT_EDGE = 1600;
 /** Alpha below this (of 255) is the model's haze, not food. */
 export const ALPHA_THRESHOLD = 32;
 /** A row or column needs this share of solid pixels to count as food, not a speck. */
-export const NOISE_SHARE = 0.004;
+const NOISE_SHARE = 0.004;
 /**
  * Room around the food, per side, as a share of its larger edge. A cutout is
  * served across the whole plate, so this sets the food at about 77% of the
@@ -45,8 +45,6 @@ export const NOISE_SHARE = 0.004;
  * the plate's edge.
  */
 export const CUTOUT_PADDING = 0.15;
-
-export const CUTOUT_MODEL = 'BritishWerewolf/U-2-Netp';
 
 export type CutoutProgress = {
 	stage: 'loading' | 'cutting';
@@ -124,13 +122,13 @@ export function frameSubject(
 }
 
 /** Less of the photo than this left solid, and the model kept only a scrap of the dish. */
-export const MIN_FOOD_SHARE = 0.01;
+const MIN_FOOD_SHARE = 0.01;
 /** A mask is hollow when its middle third is almost clear (below this share solid)... */
-export const HOLLOW_CENTRE_SHARE = 0.05;
+const HOLLOW_CENTRE_SHARE = 0.05;
 /** ...and what's left is thin scraps (below this share of their box solid)... */
-export const HOLLOW_FILL_SHARE = 0.3;
+const HOLLOW_FILL_SHARE = 0.3;
 /** ...strung across at least this share of the photo's width and height. */
-export const HOLLOW_SPAN = 0.6;
+const HOLLOW_SPAN = 0.6;
 
 /**
  * Whether the mask in RGBA `data` is what the model leaves of an extreme
@@ -310,12 +308,6 @@ export async function segmentWithModel(
 }
 
 const defaultSegmenter: Segmenter = (image, onProgress) => segmentWithModel(image, onProgress);
-let override: Segmenter | null = null;
-
-/** Replaces the model, for tests; pass null to restore it. */
-export function setSegmenter(segmenter: Segmenter | null): void {
-	override = segmenter;
-}
 
 declare global {
 	interface Window {
@@ -325,7 +317,6 @@ declare global {
 }
 
 function currentSegmenter(): Segmenter {
-	if (override) return override;
 	if (typeof window !== 'undefined' && typeof window.__MENU_CUTOUT_SEGMENTER__ === 'function') {
 		return window.__MENU_CUTOUT_SEGMENTER__;
 	}

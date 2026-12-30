@@ -8,7 +8,7 @@ import type { MealSlot } from '$lib/calendar';
 import { listDishes, type Dish } from './dishes';
 import { listMembers, type HouseholdMember } from './household';
 
-export const EXPORT_SCHEMA_VERSION = 1;
+const EXPORT_SCHEMA_VERSION = 1;
 
 export type ExportedDish = Pick<
 	Dish,

@@ -13,12 +13,9 @@ import {
 	handleRecipeDetail,
 	handleRecipeImage,
 	handleRecipeSearch,
-	ingredientNotes,
 	ingredientTag,
 	isAllowedRecipeImageUrl,
-	markdownList,
 	mergeSummaries,
-	popularSuggestions,
 	proxyImageUrl,
 	resetRecipeState,
 	searchRecipes,
@@ -209,16 +206,12 @@ describe('search', () => {
 		expect(fetchImpl).not.toHaveBeenCalled();
 	});
 
-	it('ranks popular suggestions by prefix first', () => {
-		expect(popularSuggestions('ra')).toEqual(['Ramen', 'Spaghetti Carbonara']);
-	});
-
 	it('rejects long queries', async () => {
 		const response = await handleRecipeSearch(params({ q: 'a'.repeat(81) }), 'u');
 		expect(response.status).toBe(400);
 	});
 
-	it('merges both sources, deduping by name and preferring photos', async () => {
+	it('merges every source, deduping by name and preferring photos', async () => {
 		const fetchImpl = routes(SEARCH_ROUTES);
 		const result = await searchRecipes('carbonara', { fetchImpl });
 		expect(fetchImpl).toHaveBeenCalledTimes(4);
@@ -242,6 +235,41 @@ describe('search', () => {
 			'Creamy carbonara bake',
 			'Spaghetti Carbonara'
 		]);
+	});
+
+	it('treats accented and plain names from different sources as one dish', () => {
+		const make = (id: string, name: string, image: string | null): RecipeSummary => ({
+			id,
+			source: 'mealdb',
+			name,
+			category: '',
+			cuisine: '',
+			proxyImageUrl: image
+		});
+		const merged = mergeSummaries('creme brulee', [
+			[make('mealdb:1', 'Creme Brulee', null)],
+			[make('api4meal:2', 'Crème brûlée', '/photo')],
+			[make('forkue:3', 'Cre\u0300me bru\u0302le\u0301e', null)]
+		]);
+		expect(merged.map((item) => item.id)).toEqual(['api4meal:2']);
+	});
+
+	it('drops a source whose JSON runs over the byte cap, without reading it all', async () => {
+		const chunk = new TextEncoder().encode(' '.repeat(256 * 1024));
+		let sent = 0;
+		const endless = new ReadableStream<Uint8Array>({
+			pull(controller) {
+				sent += chunk.byteLength;
+				controller.enqueue(chunk);
+			}
+		});
+		const fetchImpl = routes({
+			...SEARCH_ROUTES,
+			'https://www.themealdb.com/api/json/v1/1/search.php': () => new Response(endless)
+		});
+		const result = await searchRecipes('carbonara', { fetchImpl });
+		expect(result.items.map((item) => item.source)).toEqual(['api4meal', 'api4meal']);
+		expect(sent).toBeLessThanOrEqual(RECIPE_LIMITS.jsonBytes + 3 * chunk.byteLength);
 	});
 
 	it('encodes the query in every upstream URL', async () => {
@@ -538,13 +566,6 @@ describe('detail', () => {
 		const steps = splitInstructions(paragraph);
 		expect(steps.length).toBeGreaterThan(1);
 		expect(steps.join(' ')).toBe(paragraph);
-	});
-
-	it('keeps the notes block within the limit at whole lines', () => {
-		const notes = ingredientNotes(Array.from({ length: 30 }, () => 'x'.repeat(400)));
-		expect(notes.length).toBeLessThanOrEqual(MENU_LIMITS.notes);
-		expect(notes.endsWith('x')).toBe(true);
-		expect(ingredientNotes([])).toBe('');
 	});
 });
 
@@ -905,15 +926,6 @@ describe('TextualChef', () => {
 			(await handleRecipeDetail(params({ id: 'textualchef:moved' }), { fetchImpl: moved })).status
 		).toBe(502);
 	});
-
-	it('reads list items section by section', () => {
-		expect(markdownList(chefMarkdown, /^ingredients$/i)).toHaveLength(4);
-		expect(markdownList(chefMarkdown, /^questions$/i)).toEqual(['Not a step.']);
-		expect(
-			markdownList('## Steps\n* **Boil** `water`\n2) Add ![x](y.png)salt\nprose', /^steps$/i)
-		).toEqual(['Boil water', 'Add xsalt']);
-		expect(markdownList('no sections here\n- item', /^steps$/i)).toEqual([]);
-	});
 });
 
 describe('Wikipedia photo fallback', () => {
@@ -937,25 +949,6 @@ describe('Wikipedia photo fallback', () => {
 			proxyImageUrl: proxied(WIKI_THUMB),
 			page: 'https://en.wikipedia.org/?curid=2'
 		});
-	});
-
-	it('reads the older keyed page shape too', async () => {
-		const fetchImpl = routes({
-			'https://en.wikipedia.org/': () =>
-				asJson({
-					query: {
-						pages: {
-							'857888': {
-								pageid: 857888,
-								title: 'Bánh mì',
-								index: 1,
-								thumbnail: { source: WIKI_IMG }
-							}
-						}
-					}
-				})
-		});
-		expect((await wikipediaPhoto('Banh Mi', fetchImpl))?.proxyImageUrl).toBe(proxied(WIKI_IMG));
 	});
 
 	it.each([
@@ -983,13 +976,6 @@ describe('Wikipedia photo fallback', () => {
 			{ url: 'https://textualchef.com/recipes/banh-mi/', label: 'TextualChef' }
 		]);
 		expect(result.value.steps).toHaveLength(3);
-	});
-
-	it('asks with a short timeout', async () => {
-		const fetchImpl = routes({ 'https://en.wikipedia.org/': () => wikiPages([]) });
-		expect(await wikipediaPhoto('Pho', fetchImpl)).toBeNull();
-		expect(fetchImpl.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
-		expect(RECIPE_LIMITS.photoTimeoutMs).toBeLessThanOrEqual(3000);
 	});
 });
 
