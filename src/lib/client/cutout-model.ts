@@ -19,6 +19,34 @@ export const ORT_WASM_PATHS = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${OR
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
 
+/**
+ * Margin around the photo in the model's square, per side, as a share of the
+ * square. U-2-Netp takes the frame's edges for background, so a close-up whose
+ * dish runs off the photo gets a border of plain backdrop to sit inside.
+ */
+export const LETTERBOX_PAD = 0.14;
+/** The ImageNet mean as a colour: the margin normalises to about zero, a blank to the model. */
+export const LETTERBOX_FILL = `rgb(${MEAN.map((m) => Math.round(m * 255)).join(', ')})`;
+
+export type LetterboxRect = { x: number; y: number; width: number; height: number };
+
+/**
+ * Where a `width` x `height` photo goes in the model's `edge` square: centred,
+ * aspect kept, its long side filling the square less `padShare` a side.
+ */
+export function letterboxRect(
+	width: number,
+	height: number,
+	edge = MODEL_EDGE,
+	padShare = LETTERBOX_PAD
+): LetterboxRect {
+	const inner = edge * (1 - 2 * padShare);
+	const scale = inner / Math.max(width, height, 1);
+	const w = Math.max(1, Math.round(width * scale));
+	const h = Math.max(1, Math.round(height * scale));
+	return { x: Math.round((edge - w) / 2), y: Math.round((edge - h) / 2), width: w, height: h };
+}
+
 /** Worker → page messages. */
 export type WorkerReply =
 	| { type: 'progress'; progress: number }
@@ -26,7 +54,7 @@ export type WorkerReply =
 	| { type: 'mask'; mask: ArrayBuffer }
 	| { type: 'error'; message: string };
 
-/** Page → worker: RGBA pixels of the photo, already MODEL_EDGE square. */
+/** Page → worker: RGBA pixels of the photo, already letterboxed to a MODEL_EDGE square. */
 export type WorkerRequest = { rgba: ArrayBuffer };
 
 export async function sha256Hex(bytes: BufferSource): Promise<string> {

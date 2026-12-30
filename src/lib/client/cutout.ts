@@ -21,7 +21,13 @@ import {
 	type PhotoCrop,
 	type Source
 } from './image';
-import { MODEL_EDGE, type WorkerReply, type WorkerRequest } from './cutout-model';
+import {
+	LETTERBOX_FILL,
+	MODEL_EDGE,
+	letterboxRect,
+	type WorkerReply,
+	type WorkerRequest
+} from './cutout-model';
 
 /**
  * The photo the cutout keeps, at most this many pixels on its long edge. The
@@ -117,14 +123,62 @@ export function frameSubject(
 	});
 }
 
+/** Less of the photo than this left solid, and the model kept only a scrap of the dish. */
+export const MIN_FOOD_SHARE = 0.01;
+/** A mask is hollow when its middle third is almost clear (below this share solid)... */
+export const HOLLOW_CENTRE_SHARE = 0.05;
+/** ...and what's left is thin scraps (below this share of their box solid)... */
+export const HOLLOW_FILL_SHARE = 0.3;
+/** ...strung across at least this share of the photo's width and height. */
+export const HOLLOW_SPAN = 0.6;
+
+/**
+ * Whether the mask in RGBA `data` is what the model leaves of an extreme
+ * close-up rather than food: almost nothing solid, or the photo's middle
+ * erased with only scraps around its edges. `box` is the mask's alphaBoundingBox
+ * and `frame` the photo within `data`. Small or off-centre food passes: it is
+ * either a solid share of the photo or compact within its box.
+ */
+export function looksMangled(
+	data: ArrayLike<number>,
+	width: number,
+	height: number,
+	box: AlphaBox,
+	frame: AlphaBox = { x: 0, y: 0, width, height },
+	threshold = ALPHA_THRESHOLD
+): boolean {
+	const cx0 = frame.x + Math.floor(frame.width / 3);
+	const cx1 = frame.x + Math.ceil((frame.width * 2) / 3);
+	const cy0 = frame.y + Math.floor(frame.height / 3);
+	const cy1 = frame.y + Math.ceil((frame.height * 2) / 3);
+	let solid = 0;
+	let centre = 0;
+	for (let y = frame.y; y < frame.y + frame.height; y++) {
+		const start = y * width * 4 + 3;
+		for (let x = frame.x; x < frame.x + frame.width; x++) {
+			if (data[start + x * 4] < threshold) continue;
+			solid++;
+			if (x >= cx0 && x < cx1 && y >= cy0 && y < cy1) centre++;
+		}
+	}
+	if (solid < frame.width * frame.height * MIN_FOOD_SHARE) return true;
+	return (
+		centre < (cx1 - cx0) * (cy1 - cy0) * HOLLOW_CENTRE_SHARE &&
+		solid < box.width * box.height * HOLLOW_FILL_SHARE &&
+		box.width >= frame.width * HOLLOW_SPAN &&
+		box.height >= frame.height * HOLLOW_SPAN
+	);
+}
+
 // --- Errors ---------------------------------------------------------------------
 
-export type CutoutFailure = 'offline' | 'unsupported' | 'no-food' | 'failed';
+export type CutoutFailure = 'offline' | 'unsupported' | 'no-food' | 'too-close' | 'failed';
 
 const MESSAGES: Record<CutoutFailure, string> = {
 	offline: 'Couldn’t download the food finder. Check your connection and try again.',
 	unsupported: 'This browser can’t cut out food. Your full photo is still here.',
 	'no-food': 'Couldn’t find the food in this photo. Try one where the dish fills more of it.',
+	'too-close': 'This photo is too close up to cut out cleanly. Your full photo is still here.',
 	failed: 'Couldn’t cut out the food this time. Your full photo is still here.'
 };
 
@@ -205,8 +259,9 @@ export async function maskInWorker(
 
 /**
  * The real Segmenter: the model reads a MODEL_EDGE-square copy of the photo,
- * and its mask, smoothly scaled back up, becomes the alpha of the full photo,
- * so the food keeps every pixel of detail.
+ * letterboxed in a neutral margin so it's neither stretched nor jammed against
+ * the frame, and the mask's letterboxed part, smoothly scaled back up, becomes
+ * the alpha of the full photo, so the food keeps every pixel of detail.
  */
 export async function segmentWithModel(
 	image: Blob,
@@ -216,9 +271,12 @@ export async function segmentWithModel(
 	onProgress?.({ stage: 'loading' });
 	const photo = await decodeImage(image);
 	try {
+		const rect = letterboxRect(photo.width, photo.height);
 		const small = makeCanvas(MODEL_EDGE, MODEL_EDGE);
+		small.context.fillStyle = LETTERBOX_FILL;
+		small.context.fillRect(0, 0, MODEL_EDGE, MODEL_EDGE);
 		small.context.imageSmoothingQuality = 'high';
-		small.context.drawImage(photo.image, 0, 0, MODEL_EDGE, MODEL_EDGE);
+		small.context.drawImage(photo.image, rect.x, rect.y, rect.width, rect.height);
 		const rgba = small.context.getImageData(0, 0, MODEL_EDGE, MODEL_EDGE).data.buffer;
 		const alpha = await maskInWorker(rgba as ArrayBuffer, onProgress, spawn);
 
@@ -232,7 +290,17 @@ export async function segmentWithModel(
 		out.context.globalCompositeOperation = 'destination-in';
 		out.context.imageSmoothingEnabled = true;
 		out.context.imageSmoothingQuality = 'high';
-		out.context.drawImage(mask.context.canvas, 0, 0, photo.width, photo.height);
+		out.context.drawImage(
+			mask.context.canvas,
+			rect.x,
+			rect.y,
+			rect.width,
+			rect.height,
+			0,
+			0,
+			photo.width,
+			photo.height
+		);
 		const blob = await out.encode('image/png', 1);
 		if (!blob) throw new Error('This browser could not save the cutout.');
 		return blob;
@@ -295,17 +363,21 @@ export async function cutOutFood(
 
 		// Pad to a square with clear margins, so any food fits the well at zoom 1.
 		const side = Math.max(mask.width, mask.height);
+		const frame = {
+			x: Math.round((side - mask.width) / 2),
+			y: Math.round((side - mask.height) / 2),
+			width: mask.width,
+			height: mask.height
+		};
 		const canvas = makeCanvas(side, side);
 		canvas.context.clearRect(0, 0, side, side);
-		canvas.context.drawImage(
-			mask.image,
-			Math.round((side - mask.width) / 2),
-			Math.round((side - mask.height) / 2)
-		);
+		canvas.context.drawImage(mask.image, frame.x, frame.y);
 		mask.close();
 		mask = null;
-		const box = alphaBoundingBox(canvas.context.getImageData(0, 0, side, side).data, side, side);
+		const data = canvas.context.getImageData(0, 0, side, side).data;
+		const box = alphaBoundingBox(data, side, side);
 		if (!box) throw new CutoutError('no-food');
+		if (looksMangled(data, side, side, box, frame)) throw new CutoutError('too-close');
 		const blob = await canvas.encode('image/png', 1);
 		if (!blob) throw new Error('This browser could not save the cutout.');
 		return { blob, width: side, height: side, box, crop: frameSubject(side, side, box) };

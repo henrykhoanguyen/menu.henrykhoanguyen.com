@@ -1,8 +1,11 @@
-// Recipe lookup for the add-dish form, from two free, keyless JSON APIs:
-// TheMealDB and Api4Meal (recipes from Wikibooks and other wikis). Results are
-// normalised to the Menu limits, and their photos are only ever served through
-// an allowlisted, same-origin image proxy, so the client never loads (and the
-// server never fetches) an arbitrary URL.
+// Recipe lookup for the add-dish form, from four free, keyless sources:
+// TheMealDB, Api4Meal (recipes from Wikibooks and other wikis), Forkue's open
+// recipe cards (CC BY 4.0) and TextualChef's plain-text recipes, searched from
+// a cached copy of its index. A recipe without a photo borrows the lead image
+// of its Wikipedia article. Results are normalised to the Menu limits, and
+// their photos are only ever served through an allowlisted, same-origin image
+// proxy, so the client never loads (and the server never fetches) an
+// arbitrary URL.
 
 import { json } from '@sveltejs/kit';
 import { MENU_LIMITS, cleanTag } from '$lib/menu';
@@ -12,7 +15,7 @@ import { apiError } from './http';
 import { cleanSteps } from './infer';
 import { createRateLimiter, createTtlCache, tooManyRequests } from './throttle';
 
-export type RecipeSource = 'mealdb' | 'api4meal';
+export type RecipeSource = 'mealdb' | 'api4meal' | 'forkue' | 'textualchef';
 
 export type RecipeSummary = {
 	id: string;
@@ -49,6 +52,12 @@ export const RECIPE_LIMITS = {
 	detailTimeoutMs: 8000,
 	imageTimeoutMs: 8000,
 	imageBytes: 5 * 1024 * 1024,
+	photoTimeoutMs: 3000,
+	textBytes: 512 * 1024,
+	indexTimeoutMs: 20_000,
+	indexBytes: 12 * 1024 * 1024,
+	indexTtlMs: 6 * 60 * 60_000,
+	indexRetryMs: 60_000,
 	searchRequests: 60,
 	searchWindowMs: 60_000
 } as const;
@@ -74,9 +83,23 @@ export const POPULAR_DISHES = [
 
 const MEALDB = 'https://www.themealdb.com/api/json/v1/1';
 const API4MEAL = 'https://api4meal.online/v1';
-const IMAGE_HOSTS = new Set(['www.themealdb.com', 'api4meal.online']);
+const FORKUE = 'https://forkue.com';
+const TEXTUALCHEF = 'https://textualchef.com';
+const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
+// Wikimedia asks every client to name itself; the others get the same.
+const USER_AGENT = 'MenuApp/1.0 (https://menu.henrykhoanguyen.com)';
+const IMAGE_HOSTS = new Set([
+	'www.themealdb.com',
+	'api4meal.online',
+	'forkue.com',
+	'upload.wikimedia.org',
+	'thumb.wikimedia.org'
+]);
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-const RECIPE_ID = /^(mealdb|api4meal):([0-9]{1,12})$/;
+// Slugs carry no dots or slashes, so an id can never walk out of its path.
+const RECIPE_ID = /^(mealdb|api4meal|forkue|textualchef):([a-z0-9][a-z0-9-]{0,120})$/;
+const NUMERIC_ID = /^[0-9]{1,12}$/;
+const SLUG = /^[a-z0-9][a-z0-9-]{0,120}$/;
 // Redirects are never followed: a 3xx comes back as is and fails the `ok`
 // check. (Workers rejects `redirect: 'error'` without a compatibility flag.)
 const NO_REDIRECT = 'manual';
@@ -88,11 +111,26 @@ const searchLimiter = createRateLimiter({
 const searchCache = createTtlCache<RecipeSearch>({ ttlMs: 5 * 60_000, maxEntries: 100 });
 const detailCache = createTtlCache<RecipeDetail>({ ttlMs: 15 * 60_000, maxEntries: 100 });
 
-/** Clears the rate limit and caches; for tests. */
+/** One TextualChef recipe, trimmed to what search needs. */
+type ChefEntry = { id: string; name: string; cuisine: string; course: string; haystack: string };
+
+// The TextualChef index (~4 MB upstream, a few hundred KB trimmed) is fetched
+// once per isolate and shared: `loading` lets concurrent searches wait on one
+// download, `failedAt` stops a down site from being asked on every search, and
+// `generation` keeps a download from before a reset out of the fresh state.
+let chef: {
+	generation: number;
+	index: { entries: ChefEntry[]; at: number } | null;
+	loading: { promise: Promise<ChefEntry[] | null>; at: number } | null;
+	failedAt: number | null;
+} = { generation: 0, index: null, loading: null, failedAt: null };
+
+/** Clears the rate limit, caches and the TextualChef index; for tests. */
 export function resetRecipeState(): void {
 	searchLimiter.reset();
 	searchCache.clear();
 	detailCache.clear();
+	chef = { generation: chef.generation + 1, index: null, loading: null, failedAt: null };
 }
 
 // --- Small helpers ----------------------------------------------------------
@@ -102,6 +140,20 @@ const collapse = (value: string) => value.trim().replace(/\s+/g, ' ');
 function text(value: unknown, max: number): string {
 	return typeof value === 'string' ? collapse(value).slice(0, max).trim() : '';
 }
+
+function stringList(value: unknown): string[] {
+	return Array.isArray(value)
+		? value.filter((item): item is string => typeof item === 'string')
+		: [];
+}
+
+/** Lowercase with accents dropped, so "Bánh mì" matches "banh mi". */
+const fold = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+const words = (value: string) =>
+	fold(value)
+		.split(/[^a-z0-9]+/)
+		.filter(Boolean);
 
 /** A dish name reduced to lowercase letters and digits, for de-duplication. */
 export const normalizeName = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -126,18 +178,65 @@ export function proxyImageUrl(raw: unknown): string | null {
 	return url ? `/api/recipes/image?url=${encodeURIComponent(url.href)}` : null;
 }
 
+function upstream(
+	fetchImpl: typeof fetch,
+	url: string,
+	accept: string,
+	timeoutMs: number
+): Promise<Response> {
+	return fetchImpl(url, {
+		headers: { accept, 'user-agent': USER_AGENT },
+		redirect: NO_REDIRECT,
+		signal: AbortSignal.timeout(timeoutMs)
+	});
+}
+
+/** Lets go of a body that won't be read, so the connection isn't held open. */
+async function discard(response: Response): Promise<void> {
+	await response.body?.cancel().catch(() => {});
+}
+
 async function fetchJson(
 	fetchImpl: typeof fetch,
 	url: string,
 	timeoutMs: number
 ): Promise<{ status: number; data: unknown }> {
-	const response = await fetchImpl(url, {
-		headers: { accept: 'application/json' },
-		redirect: NO_REDIRECT,
-		signal: AbortSignal.timeout(timeoutMs)
-	});
-	if (!response.ok) return { status: response.status, data: null };
+	const response = await upstream(fetchImpl, url, 'application/json', timeoutMs);
+	if (!response.ok) {
+		await discard(response);
+		return { status: response.status, data: null };
+	}
 	return { status: response.status, data: await response.json() };
+}
+
+/** A text body of at most `maxBytes`; `text` is null when it failed or ran over. */
+async function fetchText(
+	fetchImpl: typeof fetch,
+	url: string,
+	accept: string,
+	timeoutMs: number,
+	maxBytes: number
+): Promise<{ status: number; text: string | null }> {
+	const response = await upstream(fetchImpl, url, accept, timeoutMs);
+	if (!response.ok || !response.body) {
+		await discard(response);
+		return { status: response.status, text: null };
+	}
+	const bytes = await readCapped(response.body, maxBytes);
+	return { status: response.status, text: bytes ? new TextDecoder().decode(bytes) : null };
+}
+
+/** `promise`, or `fallback` once `ms` pass without it settling. */
+async function within<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<T>((resolve) => {
+		timer = setTimeout(() => resolve(fallback), ms);
+	});
+	try {
+		return await Promise.race([promise, late]);
+	} finally {
+		clearTimeout(timer);
+	}
 }
 
 // --- Search -----------------------------------------------------------------
@@ -201,8 +300,125 @@ function api4MealSummaries(data: unknown): RecipeSummary[] {
 	return out;
 }
 
+function forkueSummaries(data: unknown): RecipeSummary[] {
+	const recipes = (data as { recipes?: unknown } | null)?.recipes;
+	if (!Array.isArray(recipes)) return [];
+	const out: RecipeSummary[] = [];
+	for (const recipe of recipes as Array<Record<string, unknown>>) {
+		const id = typeof recipe?.id === 'string' ? recipe.id : '';
+		const name = text(recipe?.name, MENU_LIMITS.name);
+		if (!SLUG.test(id) || !name) continue;
+		out.push({
+			id: `forkue:${id}`,
+			source: 'forkue',
+			name,
+			category: text(recipe.course, MENU_LIMITS.label),
+			cuisine: text(recipe.cuisine, MENU_LIMITS.label),
+			// Search results carry no picture today; the recipe card's comes with the detail.
+			proxyImageUrl: proxyImageUrl((recipe.image as { thumb?: unknown } | null)?.thumb)
+		});
+	}
+	return out;
+}
+
+function chefEntries(data: unknown): ChefEntry[] {
+	const recipes = (data as { recipes?: unknown } | null)?.recipes;
+	if (!Array.isArray(recipes)) return [];
+	const out: ChefEntry[] = [];
+	for (const recipe of recipes as Array<Record<string, unknown>>) {
+		const id = typeof recipe?.id === 'string' ? recipe.id : '';
+		const name = text(recipe?.name, MENU_LIMITS.name);
+		if (!SLUG.test(id) || !name) continue;
+		const cuisine = text(recipe.cuisine, MENU_LIMITS.label);
+		const main = text(recipe.mainIngredient, MENU_LIMITS.tag);
+		out.push({
+			id,
+			name,
+			cuisine,
+			course: text(recipe.course, MENU_LIMITS.label),
+			haystack: words(`${name} ${cuisine} ${main}`).join(' ')
+		});
+	}
+	return out;
+}
+
+async function downloadChefIndex(
+	fetchImpl: typeof fetch,
+	now: number,
+	generation: number
+): Promise<ChefEntry[] | null> {
+	let entries: ChefEntry[] = [];
+	try {
+		const { text: body } = await fetchText(
+			fetchImpl,
+			`${TEXTUALCHEF}/recipes.json`,
+			'application/json',
+			RECIPE_LIMITS.indexTimeoutMs,
+			RECIPE_LIMITS.indexBytes
+		);
+		if (body) entries = chefEntries(JSON.parse(body));
+	} catch {
+		entries = [];
+	}
+	if (generation !== chef.generation) return entries.length ? entries : null;
+	if (!entries.length) {
+		chef.failedAt = now;
+		// A failed refresh keeps serving the copy we have.
+		return chef.index?.entries ?? null;
+	}
+	chef.index = { entries, at: now };
+	chef.failedAt = null;
+	return entries;
+}
+
+/** The TextualChef index: cached for hours, downloaded once however many ask at once. */
+function chefIndex(fetchImpl: typeof fetch, now: number): Promise<ChefEntry[] | null> {
+	const { index, loading, failedAt } = chef;
+	if (index && now - index.at < RECIPE_LIMITS.indexTtlMs) return Promise.resolve(index.entries);
+	// A download that outlived its own timeout belonged to a request that is gone.
+	if (loading && now - loading.at < 2 * RECIPE_LIMITS.indexTimeoutMs) return loading.promise;
+	if (failedAt !== null && now - failedAt < RECIPE_LIMITS.indexRetryMs) {
+		return Promise.resolve(index?.entries ?? null);
+	}
+	const generation = chef.generation;
+	const load = {
+		at: now,
+		promise: downloadChefIndex(fetchImpl, now, generation).finally(() => {
+			if (chef.loading === load) chef.loading = null;
+		})
+	};
+	chef.loading = load;
+	return load.promise;
+}
+
+/** TextualChef recipes whose name, cuisine or main ingredient hold every word of `query`. */
+async function searchChef(
+	query: string,
+	fetchImpl: typeof fetch,
+	now: number
+): Promise<RecipeSummary[]> {
+	// The search never waits longer for the index than for the other sources.
+	const entries = await within(chefIndex(fetchImpl, now), RECIPE_LIMITS.searchTimeoutMs, null);
+	if (!entries) throw new Error('TextualChef is unavailable');
+	const terms = words(query);
+	if (!terms.length) return [];
+	const q = terms.join(' ');
+	return entries
+		.filter((entry) => terms.every((term) => entry.haystack.includes(term)))
+		.sort((a, b) => matchRank(fold(a.name), q) - matchRank(fold(b.name), q))
+		.slice(0, RECIPE_LIMITS.items)
+		.map((entry) => ({
+			id: `textualchef:${entry.id}`,
+			source: 'textualchef',
+			name: entry.name,
+			category: entry.course,
+			cuisine: entry.cuisine,
+			proxyImageUrl: null
+		}));
+}
+
 /**
- * Both sources' results as one list: interleaved, de-duplicated by name
+ * Every source's results as one list: interleaved, de-duplicated by name
  * (keeping the copy with a photo), closest matches first, at most 16.
  */
 export function mergeSummaries(
@@ -252,7 +468,7 @@ function buildSuggestions(query: string, items: readonly RecipeSummary[]): strin
 	return out;
 }
 
-/** Searches both sources at once; either may fail or time out without failing the search. */
+/** Searches every source at once; any may fail or time out without failing the search. */
 export async function searchRecipes(query: string, deps: RecipeDeps = {}): Promise<RecipeSearch> {
 	const fetchImpl = deps.fetchImpl ?? fetch;
 	const now = (deps.now ?? Date.now)();
@@ -261,24 +477,22 @@ export async function searchRecipes(query: string, deps: RecipeDeps = {}): Promi
 	if (cached) return { ...cached, query };
 
 	const encoded = encodeURIComponent(query);
-	const [mealDb, api4Meal] = await Promise.allSettled([
-		fetchJson(fetchImpl, `${MEALDB}/search.php?s=${encoded}`, RECIPE_LIMITS.searchTimeoutMs),
-		fetchJson(
-			fetchImpl,
-			`${API4MEAL}/meals?q=${encoded}&lang=en&limit=20`,
-			RECIPE_LIMITS.searchTimeoutMs
-		)
+	const json = (url: string) => fetchJson(fetchImpl, url, RECIPE_LIMITS.searchTimeoutMs);
+	const settled = await Promise.allSettled([
+		json(`${MEALDB}/search.php?s=${encoded}`).then(({ data }) => mealDbSummaries(data)),
+		json(`${API4MEAL}/meals?q=${encoded}&lang=en&limit=20`).then(({ data }) =>
+			api4MealSummaries(data)
+		),
+		json(`${FORKUE}/api/v1/recipes?q=${encoded}&limit=${RECIPE_LIMITS.items}`).then(({ data }) =>
+			forkueSummaries(data)
+		),
+		searchChef(query, fetchImpl, now)
 	]);
-	const lists = [
-		mealDb.status === 'fulfilled' ? mealDbSummaries(mealDb.value.data) : [],
-		api4Meal.status === 'fulfilled' ? api4MealSummaries(api4Meal.value.data) : []
-	];
+	const lists = settled.map((list) => (list.status === 'fulfilled' ? list.value : []));
 	const items = mergeSummaries(query, lists);
 	const result: RecipeSearch = { query, items, suggestions: buildSuggestions(query, items) };
-	// A search where both sources failed isn't cached, so the next try asks again.
-	if (mealDb.status === 'fulfilled' || api4Meal.status === 'fulfilled') {
-		searchCache.set(key, result, now);
-	}
+	// A search where every source failed isn't cached, so the next try asks again.
+	if (settled.some((list) => list.status === 'fulfilled')) searchCache.set(key, result, now);
 	return result;
 }
 
@@ -465,13 +679,9 @@ function api4MealDetail(id: string, data: unknown): RecipeDetail | null {
 	const name = text(raw?.name, MENU_LIMITS.name);
 	if (!raw || !name) return null;
 
-	const lines = Array.isArray(raw.ingredients)
-		? raw.ingredients.filter((item): item is string => typeof item === 'string')
-		: [];
+	const lines = stringList(raw.ingredients);
 	const ingredientLines = limitedLines(lines);
-	const steps = Array.isArray(raw.steps)
-		? raw.steps.filter((item): item is string => typeof item === 'string')
-		: [];
+	const steps = stringList(raw.steps);
 	const source = (raw.source ?? {}) as { url?: unknown; license?: unknown };
 	const license = text(source.license, MENU_LIMITS.linkLabel);
 	const attribution = link(source.url, license ? `Source: ${license}` : 'Wikibooks (CC BY-SA 4.0)');
@@ -492,6 +702,191 @@ function api4MealDetail(id: string, data: unknown): RecipeDetail | null {
 	};
 }
 
+const INGREDIENTS_HEADING = /^ingredients\b/i;
+const METHOD_HEADING = /^(?:method|instructions|directions|steps|preparation)\b/i;
+
+/**
+ * The bulleted or numbered items under the `## heading` matching `heading` in
+ * a markdown recipe, with inline markup dropped. Deeper headings (such as
+ * "### For the sauce") stay inside the section.
+ */
+export function markdownList(markdown: string, heading: RegExp): string[] {
+	const items: string[] = [];
+	let inside = false;
+	for (const raw of markdown.split(/\r?\n/)) {
+		const line = raw.trim();
+		const title = /^(#{1,6})\s+(.*)$/.exec(line);
+		if (title) {
+			if (title[1].length <= 2) inside = heading.test(title[2].trim());
+			continue;
+		}
+		if (!inside) continue;
+		const item = /^(?:[-*+•]|\d{1,3}[.)])\s+(.+)$/.exec(line);
+		if (!item) continue;
+		const plain = item[1]
+			.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+			.replace(/\*\*|__|`/g, '')
+			.trim();
+		if (plain) items.push(plain);
+	}
+	return items;
+}
+
+function forkueDetail(slug: string, card: unknown, markdown: string | null): RecipeDetail | null {
+	const raw = card as Record<string, unknown> | null;
+	const name = text(raw?.name, MENU_LIMITS.name);
+	if (!raw || !name) return null;
+
+	const lines = stringList(raw.ingredients);
+	const ingredientLines = limitedLines(lines);
+	const measured = Array.isArray(raw.measures)
+		? (raw.measures as Array<{ n?: unknown } | null>).map((item) => text(item?.n, MENU_LIMITS.tag))
+		: [];
+	// The card only has a picture when it may be reused, with its credit beside it.
+	const image = (raw.image ?? {}) as {
+		url?: unknown;
+		thumb?: unknown;
+		credit?: unknown;
+		creditUrl?: unknown;
+	};
+	const photo = proxyImageUrl(image.url) ?? proxyImageUrl(image.thumb);
+	const credit = text(image.credit, MENU_LIMITS.linkLabel);
+	const links = [
+		link(`${FORKUE}/recipe/${slug}/`, 'Forkue (CC BY 4.0)'),
+		photo ? link(image.creditUrl, credit ? `Photo: ${credit}` : 'Photo credit') : null
+	].filter((item) => item !== null);
+	return {
+		id: `forkue:${slug}`,
+		source: 'forkue',
+		name,
+		label: text(raw.cuisine, MENU_LIMITS.label) || text(raw.course, MENU_LIMITS.label),
+		ingredients: uniqueTags(measured.some(Boolean) ? measured : lines.map(ingredientTag)),
+		ingredientLines,
+		notes: ingredientNotes(ingredientLines),
+		steps: markdown ? cleanSteps(markdownList(markdown, METHOD_HEADING)) : [],
+		links,
+		proxyImageUrl: photo
+	};
+}
+
+function chefDetail(slug: string, markdown: string): RecipeDetail | null {
+	const name = text(/^#\s+(.+)$/m.exec(markdown)?.[1], MENU_LIMITS.name);
+	const lines = markdownList(markdown, INGREDIENTS_HEADING);
+	const steps = cleanSteps(markdownList(markdown, METHOD_HEADING));
+	if (!name || (!lines.length && !steps.length)) return null;
+
+	// "- Cuisine: Vietnamese" and the like, in the summary above the first section.
+	const summary = markdown.split(/^##\s/m)[0] ?? '';
+	const fact = (key: string) =>
+		text(new RegExp(`^[-*]\\s*${key}:\\s*(.+)$`, 'im').exec(summary)?.[1], MENU_LIMITS.label);
+	const ingredientLines = limitedLines(lines);
+	const attribution = link(`${TEXTUALCHEF}/recipes/${slug}/`, 'TextualChef');
+	return {
+		id: `textualchef:${slug}`,
+		source: 'textualchef',
+		name,
+		label: fact('Cuisine') || fact('Course'),
+		ingredients: uniqueTags(lines.map(ingredientTag)),
+		ingredientLines,
+		notes: ingredientNotes(ingredientLines),
+		steps,
+		links: attribution ? [attribution] : [],
+		proxyImageUrl: null
+	};
+}
+
+const notFound = () => fail(404, 'That recipe wasn’t found.');
+const unavailable = () => fail(502, 'Couldn’t load that recipe right now.');
+
+/** 404 and other non-2xx statuses as failures; null for a success. */
+function statusFailure(status: number) {
+	if (status === 404) return notFound();
+	return status < 200 || status >= 300 ? unavailable() : null;
+}
+
+async function loadDetail(
+	source: RecipeSource,
+	id: string,
+	fetchImpl: typeof fetch
+): Promise<Result<RecipeDetail>> {
+	const timeout = RECIPE_LIMITS.detailTimeoutMs;
+	const markdown = (url: string) =>
+		fetchText(fetchImpl, url, 'text/markdown, text/plain', timeout, RECIPE_LIMITS.textBytes);
+
+	if (source === 'textualchef') {
+		const page = await markdown(`${TEXTUALCHEF}/recipes/${id}/recipe.md`);
+		const failure = statusFailure(page.status);
+		if (failure) return failure;
+		if (page.text === null) return unavailable();
+		const detail = chefDetail(id, page.text);
+		return detail ? ok(detail) : notFound();
+	}
+
+	if (source === 'forkue') {
+		// The card has everything but the method, which only the markdown page has.
+		const [card, page] = await Promise.all([
+			fetchJson(fetchImpl, `${FORKUE}/open/v1/recipes/${id}.json`, timeout),
+			markdown(`${FORKUE}/recipe/${id}/index.md`).catch(() => null)
+		]);
+		const failure = statusFailure(card.status);
+		if (failure) return failure;
+		const detail = forkueDetail(id, card.data, page?.text ?? null);
+		return detail ? ok(detail) : notFound();
+	}
+
+	const url =
+		source === 'mealdb' ? `${MEALDB}/lookup.php?i=${id}` : `${API4MEAL}/meals/${id}?lang=en`;
+	const result = await fetchJson(fetchImpl, url, timeout);
+	const failure = statusFailure(result.status);
+	if (failure) return failure;
+	const detail =
+		source === 'mealdb' ? mealDbDetail(id, result.data) : api4MealDetail(id, result.data);
+	return detail ? ok(detail) : notFound();
+}
+
+/**
+ * The lead image of the best Wikipedia article for `name`, from an allowlisted
+ * Wikimedia host, with its page; null when there is none or Wikipedia fails.
+ * An article must share a word with the name, so "Birria Tacos" takes Birria
+ * over an unrelated top hit.
+ */
+export async function wikipediaPhoto(
+	name: string,
+	fetchImpl: typeof fetch
+): Promise<{ proxyImageUrl: string; page: string | null } | null> {
+	const url =
+		`${WIKIPEDIA_API}?action=query&generator=search&gsrsearch=${encodeURIComponent(name)}` +
+		'&gsrnamespace=0&gsrlimit=3&prop=pageimages&piprop=thumbnail&pithumbsize=960' +
+		'&format=json&formatversion=2';
+	let data: unknown;
+	try {
+		({ data } = await fetchJson(fetchImpl, url, RECIPE_LIMITS.photoTimeoutMs));
+	} catch {
+		return null;
+	}
+	const raw = (data as { query?: { pages?: unknown } } | null)?.query?.pages;
+	const pages = (
+		Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : []
+	) as Array<Record<string, unknown> | null>;
+	const wanted = new Set(words(name).filter((word) => word.length >= 3));
+	const order = (page: Record<string, unknown> | null) => Number(page?.index) || Infinity;
+	for (const page of [...pages].sort((a, b) => order(a) - order(b))) {
+		const photo = proxyImageUrl((page?.thumbnail as { source?: unknown } | null)?.source);
+		if (!page || !photo) continue;
+		const title = words(text(page.title, MENU_LIMITS.name));
+		if (wanted.size && !title.some((word) => wanted.has(word))) continue;
+		const pageId = Number(page.pageid);
+		return {
+			proxyImageUrl: photo,
+			page:
+				Number.isSafeInteger(pageId) && pageId > 0
+					? `https://en.wikipedia.org/?curid=${pageId}`
+					: null
+		};
+	}
+	return null;
+}
+
 /** One recipe by its `source:id`, normalised to the Menu limits. */
 export async function getRecipeDetail(
 	rawId: string,
@@ -499,27 +894,40 @@ export async function getRecipeDetail(
 ): Promise<Result<RecipeDetail>> {
 	const match = RECIPE_ID.exec(rawId);
 	if (!match) return fail(400, 'That recipe id isn’t valid.');
-	const [, source, id] = match;
+	const source = match[1] as RecipeSource;
+	const id = match[2];
+	if ((source === 'mealdb' || source === 'api4meal') && !NUMERIC_ID.test(id)) {
+		return fail(400, 'That recipe id isn’t valid.');
+	}
 	const fetchImpl = deps.fetchImpl ?? fetch;
 	const now = (deps.now ?? Date.now)();
 	const cached = detailCache.get(rawId, now);
 	if (cached) return ok(cached);
 
-	const url =
-		source === 'mealdb' ? `${MEALDB}/lookup.php?i=${id}` : `${API4MEAL}/meals/${id}?lang=en`;
-	let result: { status: number; data: unknown };
+	let result: Result<RecipeDetail>;
 	try {
-		result = await fetchJson(fetchImpl, url, RECIPE_LIMITS.detailTimeoutMs);
+		result = await loadDetail(source, id, fetchImpl);
 	} catch {
-		return fail(502, 'Couldn’t load that recipe right now.');
+		return unavailable();
 	}
-	if (result.status === 404) return fail(404, 'That recipe wasn’t found.');
-	if (result.status < 200 || result.status >= 300) {
-		return fail(502, 'Couldn’t load that recipe right now.');
+	if (!result.ok) return result;
+
+	let detail = result.value;
+	if (!detail.proxyImageUrl) {
+		// Best effort: a recipe without a photo is still a recipe.
+		const photo = await wikipediaPhoto(detail.name, fetchImpl).catch(() => null);
+		if (photo) {
+			const credit = photo.page ? link(photo.page, 'Photo: Wikipedia') : null;
+			detail = {
+				...detail,
+				proxyImageUrl: photo.proxyImageUrl,
+				links:
+					credit && detail.links.length < MENU_LIMITS.links
+						? [...detail.links, credit]
+						: detail.links
+			};
+		}
 	}
-	const detail =
-		source === 'mealdb' ? mealDbDetail(id, result.data) : api4MealDetail(id, result.data);
-	if (!detail) return fail(404, 'That recipe wasn’t found.');
 	detailCache.set(rawId, detail, now);
 	return ok(detail);
 }
@@ -573,27 +981,28 @@ export async function handleRecipeImage(
 
 	let response: Response;
 	try {
-		response = await fetchImpl(url.href, {
-			headers: { accept: IMAGE_TYPES.join(', ') },
-			redirect: NO_REDIRECT,
-			signal: AbortSignal.timeout(RECIPE_LIMITS.imageTimeoutMs)
-		});
+		response = await upstream(
+			fetchImpl,
+			url.href,
+			IMAGE_TYPES.join(', '),
+			RECIPE_LIMITS.imageTimeoutMs
+		);
 	} catch {
 		return apiError(502, 'Couldn’t load that image.');
 	}
 	if (!response.ok || !response.body) {
-		await response.body?.cancel().catch(() => {});
+		await discard(response);
 		return apiError(502, 'Couldn’t load that image.');
 	}
 
 	const type = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
 	if (!IMAGE_TYPES.includes(type)) {
-		await response.body.cancel().catch(() => {});
+		await discard(response);
 		return apiError(415, 'That image type isn’t supported.');
 	}
 	const declared = Number(response.headers.get('content-length') ?? 0);
 	if (declared > RECIPE_LIMITS.imageBytes) {
-		await response.body.cancel().catch(() => {});
+		await discard(response);
 		return apiError(413, 'That image is too large.');
 	}
 	let bytes: Uint8Array<ArrayBuffer> | null;

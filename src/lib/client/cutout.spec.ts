@@ -8,6 +8,7 @@ import {
 	cutOutFood,
 	cutoutErrorMessage,
 	frameSubject,
+	looksMangled,
 	maskInWorker,
 	segmentWithModel,
 	setSegmenter,
@@ -18,11 +19,14 @@ import {
 	type Segmenter
 } from './cutout';
 import {
+	LETTERBOX_FILL,
+	LETTERBOX_PAD,
 	MODEL_EDGE,
 	MODEL_SHA256,
 	MODEL_URL,
 	ORT_VERSION,
 	ORT_WASM_PATHS,
+	letterboxRect,
 	normalizeMask,
 	readWithProgress,
 	sha256Hex,
@@ -134,6 +138,71 @@ describe('frameSubject', () => {
 		const rect = computeCropRect(1000, 1000, crop);
 		expect(rect.sx).toBe(0);
 		expect(rect.sy).toBe(0);
+	});
+});
+
+describe('looksMangled', () => {
+	/** Whether the mask of `boxes`, in a `width` x `height` photo, looks mangled. */
+	const mangled = (boxes: AlphaBox[], width = 1000, height = 1000, frame?: AlphaBox): boolean => {
+		const data = pixels(width, height, boxes);
+		const box = alphaBoundingBox(data, width, height);
+		expect(box).not.toBeNull();
+		return looksMangled(data, width, height, box!, frame);
+	};
+
+	it('accepts food centred in the photo, even small food', () => {
+		expect(mangled([{ x: 300, y: 300, width: 400, height: 400 }])).toBe(false);
+		expect(mangled([{ x: 440, y: 440, width: 120, height: 120 }])).toBe(false);
+	});
+
+	it('accepts off-centre food, in a corner or running off an edge', () => {
+		expect(mangled([{ x: 20, y: 20, width: 300, height: 300 }])).toBe(false);
+		expect(mangled([{ x: 0, y: 650, width: 250, height: 350 }])).toBe(false);
+		expect(mangled([{ x: 400, y: 400, width: 600, height: 600 }])).toBe(false);
+	});
+
+	it('accepts food that fills the photo, and two dishes either side of it', () => {
+		expect(mangled([{ x: 0, y: 0, width: 1000, height: 1000 }])).toBe(false);
+		expect(
+			mangled([
+				{ x: 0, y: 350, width: 300, height: 300 },
+				{ x: 700, y: 350, width: 300, height: 300 }
+			])
+		).toBe(false);
+	});
+
+	it('rejects a mask with only a scrap of the photo left', () => {
+		expect(mangled([{ x: 475, y: 475, width: 50, height: 50 }])).toBe(true);
+		expect(mangled([{ x: 900, y: 10, width: 80, height: 80 }])).toBe(true);
+	});
+
+	it('rejects a hollow mask: the middle erased, scraps along the edges', () => {
+		const strips = [
+			{ x: 0, y: 0, width: 1000, height: 60 },
+			{ x: 0, y: 940, width: 1000, height: 60 },
+			{ x: 0, y: 0, width: 60, height: 1000 },
+			{ x: 940, y: 0, width: 60, height: 1000 }
+		];
+		expect(mangled(strips)).toBe(true);
+		const corners = [
+			{ x: 0, y: 0, width: 150, height: 150 },
+			{ x: 850, y: 0, width: 150, height: 150 },
+			{ x: 0, y: 850, width: 150, height: 150 },
+			{ x: 850, y: 850, width: 150, height: 150 }
+		];
+		expect(mangled(corners)).toBe(true);
+	});
+
+	it('judges only the photo inside a padded square', () => {
+		const frame = { x: 0, y: 200, width: 1000, height: 600 };
+		expect(mangled([{ x: 350, y: 350, width: 300, height: 300 }], 1000, 1000, frame)).toBe(false);
+		const strips = [
+			{ x: 0, y: 200, width: 1000, height: 40 },
+			{ x: 0, y: 760, width: 1000, height: 40 },
+			{ x: 0, y: 200, width: 40, height: 600 },
+			{ x: 960, y: 200, width: 40, height: 600 }
+		];
+		expect(mangled(strips, 1000, 1000, frame)).toBe(true);
 	});
 });
 
@@ -259,6 +328,59 @@ describe('toTensorData', () => {
 	});
 });
 
+describe('letterboxRect', () => {
+	const margin = Math.floor(MODEL_EDGE * LETTERBOX_PAD);
+
+	/** The rect sits inside the square, clear of every edge, with the photo's shape. */
+	const expectLetterbox = (width: number, height: number) => {
+		const rect = letterboxRect(width, height);
+		expect(Object.values(rect).every(Number.isInteger)).toBe(true);
+		expect(rect.x).toBeGreaterThanOrEqual(margin);
+		expect(rect.y).toBeGreaterThanOrEqual(margin);
+		expect(MODEL_EDGE - rect.x - rect.width).toBeGreaterThanOrEqual(margin);
+		expect(MODEL_EDGE - rect.y - rect.height).toBeGreaterThanOrEqual(margin);
+		// Rounding moves the short side by at most a pixel.
+		const short = Math.min(rect.width, rect.height);
+		expect(Math.abs(rect.width / rect.height - width / height)).toBeLessThanOrEqual(
+			(width / height) * (1 / short)
+		);
+		// The long side takes the rest: about 72% of the square.
+		expect(Math.max(rect.width, rect.height)).toBe(
+			Math.round(MODEL_EDGE * (1 - 2 * LETTERBOX_PAD))
+		);
+		return rect;
+	};
+
+	it('centres a square photo with a border all round', () => {
+		expect(expectLetterbox(1200, 1200)).toEqual({ x: 45, y: 45, width: 230, height: 230 });
+	});
+
+	it('keeps a wide 2:1 photo wide, centred top to bottom', () => {
+		const rect = expectLetterbox(1600, 800);
+		expect([rect.width, rect.height]).toEqual([230, 115]);
+		expect(Math.abs(rect.y + rect.height / 2 - MODEL_EDGE / 2)).toBeLessThanOrEqual(1);
+	});
+
+	it('keeps a tall 1:2 photo tall, centred side to side', () => {
+		const rect = expectLetterbox(800, 1600);
+		expect([rect.width, rect.height]).toEqual([115, 230]);
+		expect(Math.abs(rect.x + rect.width / 2 - MODEL_EDGE / 2)).toBeLessThanOrEqual(1);
+	});
+
+	it('handles everyday shapes and tiny photos', () => {
+		expectLetterbox(4032, 3024);
+		expectLetterbox(1080, 1920);
+		expectLetterbox(3, 1);
+		expect(letterboxRect(1, 1, 100, 0.25)).toEqual({ x: 25, y: 25, width: 50, height: 50 });
+	});
+
+	it('fills the margin with the ImageNet mean, which the model reads as blank', () => {
+		expect(LETTERBOX_FILL).toBe('rgb(124, 116, 104)');
+		const [r, g, b] = LETTERBOX_FILL.match(/\d+/g)!.map(Number);
+		for (const v of toTensorData([r, g, b, 255], 1)) expect(Math.abs(v)).toBeLessThan(0.01);
+	});
+});
+
 describe('normalizeMask', () => {
 	it('stretches the saliency to 0..255', () => {
 		expect(Array.from(normalizeMask([0.2, 0.4, 0.6]))).toEqual([0, 128, 255]);
@@ -355,6 +477,7 @@ const fakeBlob = (fake: Fake, type = 'image/png') => new Blob([JSON.stringify(fa
 class FakeCanvas {
 	drawn: { fake: Fake; dx: number; dy: number } | null = null;
 	draws: { image: unknown; args: number[]; op: string }[] = [];
+	fills: { style: string; args: number[] }[] = [];
 	constructor(
 		readonly width: number,
 		readonly height: number
@@ -364,6 +487,8 @@ class FakeCanvas {
 			canvas: this,
 			imageSmoothingQuality: 'low',
 			globalCompositeOperation: 'source-over',
+			fillStyle: '#000000',
+			fillRect: (...args: number[]) => this.fills.push({ style: context.fillStyle, args }),
 			clearRect: () => {},
 			createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
 			putImageData: () => {},
@@ -422,7 +547,7 @@ describe('cutOutFood', () => {
 	});
 
 	it('hands the model a copy no larger than 1600px', async () => {
-		const segmenter = vi.fn(finds({ x: 0, y: 0, width: 10, height: 10 }));
+		const segmenter = vi.fn(finds({ x: 400, y: 300, width: 800, height: 600 }));
 		await cutOutFood(fakeBlob({ width: 4000, height: 3000 }), { segmenter });
 		const input = segmenter.mock.calls[0][0];
 		expect(JSON.parse(await input.text())).toMatchObject({ width: 1600, height: 1200 });
@@ -453,6 +578,30 @@ describe('cutOutFood', () => {
 		await expect(failure).rejects.toMatchObject({ reason: 'no-food' });
 	});
 
+	it('calls a close-up the model mangled too close, calmly', async () => {
+		const failure = cutOutFood(fakeBlob({ width: 800, height: 600 }), {
+			segmenter: finds({ x: 380, y: 280, width: 20, height: 20 })
+		});
+		await expect(failure).rejects.toBeInstanceOf(CutoutError);
+		await expect(failure).rejects.toMatchObject({ reason: 'too-close' });
+		const message = await failure.catch(cutoutErrorMessage);
+		expect(message).toMatch(/too close up/);
+		expect(message).toMatch(/full photo is still here/);
+	});
+
+	it('keeps small or off-centre food', async () => {
+		for (const food of [
+			{ x: 340, y: 240, width: 90, height: 90 },
+			{ x: 0, y: 0, width: 220, height: 200 },
+			{ x: 560, y: 380, width: 240, height: 220 }
+		]) {
+			const result = await cutOutFood(fakeBlob({ width: 800, height: 600 }), {
+				segmenter: finds(food)
+			});
+			expect(result.box).toEqual({ ...food, y: food.y + 100 });
+		}
+	});
+
 	it('turns an offline model download into a calm offline error', async () => {
 		const failure = cutOutFood(fakeBlob({ width: 100, height: 100 }), {
 			segmenter: () => Promise.reject(new TypeError('Failed to fetch'))
@@ -474,7 +623,8 @@ describe('cutOutFood', () => {
 		await expect(failure).rejects.toMatchObject({ reason: 'failed' });
 	});
 
-	it('cuts with the model in a worker, masking the full-size photo', async () => {
+	/** Runs segmentWithModel on a `width` x `height` photo, keeping every canvas it made. */
+	async function segment(width: number, height: number) {
 		const canvases: FakeCanvas[] = [];
 		vi.stubGlobal(
 			'OffscreenCanvas',
@@ -491,10 +641,16 @@ describe('cutOutFood', () => {
 		]);
 		const seen: CutoutProgress[] = [];
 		const blob = await segmentWithModel(
-			fakeBlob({ width: 800, height: 600 }),
+			fakeBlob({ width, height }),
 			(p) => seen.push(p),
 			() => worker
 		);
+		const [small, mask, out] = canvases;
+		return { blob, seen, worker, small, mask, out };
+	}
+
+	it('cuts with the model in a worker, masking the full-size photo', async () => {
+		const { blob, seen, worker, small, mask, out } = await segment(800, 600);
 		expect(blob.type).toBe('image/png');
 		expect(seen).toEqual([{ stage: 'loading' }, { stage: 'cutting' }]);
 		// The model saw a 320px square of RGBA, handed over rather than copied.
@@ -502,13 +658,36 @@ describe('cutOutFood', () => {
 		expect(message.rgba.byteLength).toBe(MODEL_EDGE * MODEL_EDGE * 4);
 		expect(transfer).toEqual([message.rgba]);
 		expect(worker.terminate).toHaveBeenCalledOnce();
-		// The photo, then its mask stretched over it, at full size.
-		const out = canvases.find((c) => c.width === 800)!;
+		// The square is filled with the neutral margin, then the photo letterboxed in it.
+		const rect = letterboxRect(800, 600);
+		expect([small.width, small.height, mask.width, mask.height]).toEqual(Array(4).fill(MODEL_EDGE));
+		expect(small.fills).toEqual([{ style: LETTERBOX_FILL, args: [0, 0, MODEL_EDGE, MODEL_EDGE] }]);
+		expect(small.draws.map((d) => d.args)).toEqual([[rect.x, rect.y, rect.width, rect.height]]);
+		// The photo, then only the letterboxed part of its mask, stretched over it at full size.
+		expect([out.width, out.height]).toEqual([800, 600]);
 		expect(out.draws.map((d) => [d.op, ...d.args])).toEqual([
 			['source-over', 0, 0, 800, 600],
-			['destination-in', 0, 0, 800, 600]
+			['destination-in', rect.x, rect.y, rect.width, rect.height, 0, 0, 800, 600]
 		]);
-		expect(out.draws[1].image).toBeInstanceOf(FakeCanvas);
+		expect(out.draws[1].image).toBe(mask);
+	});
+
+	it('neither stretches a long banh mi for the model nor its mask back', async () => {
+		for (const [width, height] of [
+			[1600, 800],
+			[700, 1400],
+			[1000, 1000]
+		]) {
+			const { small, out } = await segment(width, height);
+			const [x, y, w, h] = small.draws[0].args;
+			expect(w / h).toBeCloseTo(width / height, 1);
+			expect(x).toBeGreaterThan(0);
+			expect(y).toBeGreaterThan(0);
+			expect(x + w).toBeLessThan(MODEL_EDGE);
+			expect(y + h).toBeLessThan(MODEL_EDGE);
+			// The mask comes back from exactly where the photo went.
+			expect(out.draws[1].args).toEqual([x, y, w, h, 0, 0, width, height]);
+		}
 	});
 
 	it('terminates the worker and fails calmly when the model does', async () => {

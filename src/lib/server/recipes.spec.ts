@@ -1,5 +1,6 @@
-// Recipe lookup: search merging across TheMealDB and Api4Meal, detail
-// normalisation to the Menu limits, and the SSRF-safe image proxy.
+// Recipe lookup: search merging across TheMealDB, Api4Meal, Forkue and
+// TextualChef, detail normalisation to the Menu limits, the Wikipedia photo
+// fallback, and the SSRF-safe image proxy.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MENU_LIMITS } from '$lib/menu';
@@ -15,12 +16,14 @@ import {
 	ingredientNotes,
 	ingredientTag,
 	isAllowedRecipeImageUrl,
+	markdownList,
 	mergeSummaries,
 	popularSuggestions,
 	proxyImageUrl,
 	resetRecipeState,
 	searchRecipes,
 	splitInstructions,
+	wikipediaPhoto,
 	type RecipeSearch,
 	type RecipeSummary
 } from './recipes';
@@ -28,6 +31,14 @@ import { createEvent } from './testing';
 
 const MEALDB_IMG = 'https://www.themealdb.com/images/media/meals/carbonara.jpg';
 const API4MEAL_IMG = 'https://api4meal.online/img/b8db526c6cac4b.jpg';
+const FORKUE_IMG = 'https://forkue.com/photos/butter-chicken-1600.webp?v=1b56d3a00e55';
+const FORKUE_THUMB = 'https://forkue.com/photos/butter-chicken-480.webp?v=6b1b9a71f449';
+const WIKI_IMG =
+	'https://upload.wikimedia.org/wikipedia/commons/0/0c/B%C3%A1nh_m%C3%AC.png?utm_source=en.wikipedia.org';
+const WIKI_THUMB =
+	'https://thumb.wikimedia.org/wikipedia/commons/thumb/3/30/Plato_de_birria.jpg/960px-Plato_de_birria.jpg';
+const proxied = (url: string) => `/api/recipes/image?url=${encodeURIComponent(url)}`;
+const USER_AGENT = 'MenuApp/1.0 (https://menu.henrykhoanguyen.com)';
 
 const asJson = (data: unknown, status = 200) =>
 	new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } });
@@ -69,9 +80,60 @@ function routes(table: Record<string, () => Response | Promise<Response>>) {
 	});
 }
 
+const forkueSearch = {
+	answer: '2 recipes fit.',
+	total: 2,
+	page: 1,
+	recipes: [
+		{
+			name: 'Butter Chicken',
+			url: 'https://forkue.com/recipe/butter-chicken/',
+			minutes: 80,
+			cuisine: 'Indian',
+			course: 'Dinner',
+			json: 'https://forkue.com/open/v1/recipes/butter-chicken.json',
+			id: 'butter-chicken'
+		},
+		{ name: 'Sneaky', cuisine: 'X', id: '../etc/passwd' }
+	],
+	source: 'Forkue, CC BY 4.0'
+};
+
+const chefRecipe = (id: string, name: string, cuisine: string, extra = {}) => ({
+	id,
+	name,
+	url: `https://textualchef.com/recipes/${id}/`,
+	text: `https://textualchef.com/recipes/${id}/recipe.md`,
+	description: 'A long description that the trimmed index drops.',
+	cuisine,
+	course: 'Dinner',
+	mainIngredient: 'Pork',
+	tags: ['quick'],
+	...extra
+});
+const chefIndex = {
+	title: 'Textual Chef recipes',
+	recipeCount: 5,
+	recipes: [
+		chefRecipe('banh-mi', 'Banh Mi', 'Vietnamese', { course: 'Lunch' }),
+		chefRecipe('banh-mi-thit-nuong', 'Banh Mi Thit Nuong', 'Vietnamese'),
+		chefRecipe('bulgogi', 'Bulgogi', 'Korean', { mainIngredient: 'Beef' }),
+		chefRecipe('Bad/Slug', 'Ignored', 'Korean'),
+		chefRecipe('butter-chicken', 'Butter Chicken', 'Indian', { mainIngredient: 'Chicken' })
+	]
+};
+
 const SEARCH_ROUTES = {
 	'https://www.themealdb.com/api/json/v1/1/search.php': () => asJson(mealDbSearch),
-	'https://api4meal.online/v1/meals?': () => asJson(api4MealSearch)
+	'https://api4meal.online/v1/meals?': () => asJson(api4MealSearch),
+	'https://forkue.com/api/v1/recipes?': () => asJson({ ...forkueSearch, total: 0, recipes: [] }),
+	'https://textualchef.com/recipes.json': () => asJson(chefIndex)
+};
+// TheMealDB and Api4Meal finding nothing, to look at the other two alone.
+const QUIET_ROUTES = {
+	...SEARCH_ROUTES,
+	'https://www.themealdb.com/api/json/v1/1/search.php': () => asJson({ meals: null }),
+	'https://api4meal.online/v1/meals?': () => asJson({ meals: [] })
 };
 
 const params = (entries: Record<string, string>) => new URLSearchParams(entries);
@@ -86,9 +148,12 @@ const USER = {
 beforeEach(() => resetRecipeState());
 
 describe('isAllowedRecipeImageUrl', () => {
-	it('allows https on the default port of the two hosts', () => {
+	it('allows https on the default port of the five hosts', () => {
 		expect(isAllowedRecipeImageUrl(MEALDB_IMG)?.href).toBe(MEALDB_IMG);
 		expect(isAllowedRecipeImageUrl(API4MEAL_IMG)?.hostname).toBe('api4meal.online');
+		expect(isAllowedRecipeImageUrl(FORKUE_IMG)?.hostname).toBe('forkue.com');
+		expect(isAllowedRecipeImageUrl(WIKI_IMG)?.hostname).toBe('upload.wikimedia.org');
+		expect(isAllowedRecipeImageUrl(WIKI_THUMB)?.hostname).toBe('thumb.wikimedia.org');
 		expect(isAllowedRecipeImageUrl('https://www.themealdb.com:443/a.jpg')).not.toBeNull();
 	});
 
@@ -102,6 +167,15 @@ describe('isAllowedRecipeImageUrl', () => {
 		'https://user:pw@www.themealdb.com/a.jpg',
 		'https://user@api4meal.online/a.jpg',
 		'https://www.themealdb.com:8443/a.jpg',
+		'https://forkue.com.evil.test/photos/a.webp',
+		'https://evil.forkue.com/photos/a.webp',
+		'https://user@forkue.com/photos/a.webp',
+		'http://upload.wikimedia.org/a.jpg',
+		'https://thumb.wikimedia.org:444/a.jpg',
+		'https://commons.wikimedia.org/wiki/File:A.jpg',
+		'https://en.wikipedia.org/a.jpg',
+		'https://wikimedia.org/a.jpg',
+		'https://textualchef.com/a.jpg',
 		'https://127.0.0.1/a.jpg',
 		'https://[::1]/a.jpg',
 		'file:///etc/passwd',
@@ -147,7 +221,7 @@ describe('search', () => {
 	it('merges both sources, deduping by name and preferring photos', async () => {
 		const fetchImpl = routes(SEARCH_ROUTES);
 		const result = await searchRecipes('carbonara', { fetchImpl });
-		expect(fetchImpl).toHaveBeenCalledTimes(2);
+		expect(fetchImpl).toHaveBeenCalledTimes(4);
 		expect(result.items.map((item) => item.id)).toEqual([
 			'api4meal:77',
 			'mealdb:52982',
@@ -170,7 +244,7 @@ describe('search', () => {
 		]);
 	});
 
-	it('encodes the query in both upstream URLs', async () => {
+	it('encodes the query in every upstream URL', async () => {
 		const fetchImpl = routes(SEARCH_ROUTES);
 		await searchRecipes('mac & cheese', { fetchImpl });
 		const urls = fetchImpl.mock.calls.map(([url]) => String(url));
@@ -180,7 +254,12 @@ describe('search', () => {
 		expect(urls).toContain(
 			'https://api4meal.online/v1/meals?q=mac%20%26%20cheese&lang=en&limit=20'
 		);
-		for (const [, init] of fetchImpl.mock.calls) expect(init?.signal).toBeInstanceOf(AbortSignal);
+		expect(urls).toContain('https://forkue.com/api/v1/recipes?q=mac%20%26%20cheese&limit=16');
+		for (const [, init] of fetchImpl.mock.calls) {
+			expect(init?.signal).toBeInstanceOf(AbortSignal);
+			expect(init?.redirect).toBe('manual');
+			expect(new Headers(init?.headers).get('user-agent')).toBe(USER_AGENT);
+		}
 	});
 
 	it('survives one source failing or returning junk', async () => {
@@ -206,19 +285,21 @@ describe('search', () => {
 		let clock = 0;
 		await searchRecipes('Carbonara', { fetchImpl, now: () => clock });
 		await searchRecipes('carbonara', { fetchImpl, now: () => clock });
-		expect(fetchImpl).toHaveBeenCalledTimes(2);
+		expect(fetchImpl).toHaveBeenCalledTimes(4);
 		clock += 5 * 60_000;
 		await searchRecipes('carbonara', { fetchImpl, now: () => clock });
-		expect(fetchImpl).toHaveBeenCalledTimes(4);
+		// The TextualChef index is still fresh, so only the three live searches repeat.
+		expect(fetchImpl).toHaveBeenCalledTimes(7);
 	});
 
-	it('does not cache a search where both sources failed', async () => {
+	it('does not cache a search where every source failed', async () => {
 		const fetchImpl = vi.fn<typeof fetch>(async () => {
 			throw new TypeError('offline');
 		});
 		await searchRecipes('carbonara', { fetchImpl });
 		await searchRecipes('carbonara', { fetchImpl });
-		expect(fetchImpl).toHaveBeenCalledTimes(4);
+		// The live searches are asked again; the failed TextualChef index waits a minute.
+		expect(fetchImpl).toHaveBeenCalledTimes(7);
 	});
 
 	it('limits each member to 60 searches a minute', async () => {
@@ -378,7 +459,21 @@ describe('detail', () => {
 			'other:1',
 			'mealdb:1/../x',
 			'mealdb:1234567890123',
-			'api4meal:1 '
+			'api4meal:1 ',
+			'mealdb:abc-def',
+			'forkue:',
+			'forkue:../x',
+			'forkue:a/b',
+			'forkue:a.json',
+			'forkue:Butter-Chicken',
+			'forkue:-leading',
+			`forkue:${'a'.repeat(122)}`,
+			'textualchef:..',
+			'textualchef:a%2F..%2Fb',
+			'textualchef:a\\b',
+			'textualchef:banh mi',
+			'textualchef:banh-mi?x=1',
+			'wikipedia:1'
 		]) {
 			const response = await handleRecipeDetail(params({ id }), { fetchImpl });
 			expect(response.status).toBe(400);
@@ -453,6 +548,451 @@ describe('detail', () => {
 	});
 });
 
+const forkueCard = {
+	$schema: 'https://forkue.com/open/v1/schema/recipe-card.json',
+	id: 'butter-chicken',
+	name: 'Butter Chicken',
+	url: 'https://forkue.com/recipe/butter-chicken/',
+	cuisine: 'Indian',
+	course: 'Dinner',
+	minutes: { prep: 15, cook: 35, rest: 30, total: 80 },
+	servings: 4,
+	tags: ['comfort-food'],
+	ingredients: [
+		'1½ lb chicken thighs, boneless, skinless, cut into 1 1/2-inch pieces',
+		'½ cup plain yogurt, whole-milk',
+		'4 cloves garlic, minced, divided'
+	],
+	image: {
+		url: FORKUE_IMG,
+		thumb: FORKUE_THUMB,
+		credit: 'stu_spivack, CC BY-SA 2.0, via Wikimedia Commons (cropped and enhanced)',
+		creditUrl: 'https://commons.wikimedia.org/wiki/File:Chicken_makhani.jpg',
+		license: 'See credit (Wikimedia Commons licence)'
+	},
+	license: 'CC-BY-4.0',
+	attribution: 'Butter Chicken by Forkue, https://forkue.com/recipe/butter-chicken/',
+	measures: [
+		{ a: 1.5, u: 'lb', n: 'chicken thighs', p: 'boneless, skinless' },
+		{ a: 0.5, u: 'cup', n: 'plain yogurt', p: 'whole-milk' },
+		{ a: 4, u: 'cloves', n: 'garlic', p: 'minced, divided' }
+	],
+	source: 'Forkue'
+};
+
+const forkueMarkdown = `# Butter Chicken
+
+Source: https://forkue.com/recipe/butter-chicken/ (please link to this page when you use the recipe)
+Cuisine: Indian · Course: Dinner · Serves: 4
+
+## Before you start
+- Chicken, thermometer: 165°F (74°C)
+
+## Ingredients
+- 1½ lb chicken thighs, boneless, skinless, cut into 1 1/2-inch pieces
+- ½ cup plain yogurt, whole-milk
+
+## Method
+1. Combine the yogurt and **half** the garlic. Coat the chicken.
+2. Sear in two batches for 4 minutes per batch.
+3. Simmer for 10 minutes until the chicken reaches 165°F (74°C).
+
+## Tips
+- Use plain tomato puree.
+`;
+
+const chefMarkdown = `# Banh Mi
+
+Crusty baguette with pork, pickles and herbs.
+
+- Cuisine: Vietnamese
+- Course: Lunch
+- Method: Stovetop
+- Serves: 4 (520 cal/serving)
+
+## Ingredients
+
+- 1 lb pork shoulder, thinly sliced
+- 2 tbsp fish sauce
+
+### For the pickles
+
+- 1 carrot, julienned
+- 1/2 cup rice vinegar
+
+## Method
+
+1. Marinate the pork in the fish sauce for 30 minutes.
+2. Toss the carrot with the [rice vinegar](https://example.com/vinegar) and set aside.
+3. Sear the pork, then build the sandwiches.
+
+## Questions
+
+**Can I make Banh Mi ahead?**
+- Not a step.
+
+---
+
+Source: https://textualchef.com/recipes/banh-mi/
+`;
+
+/** A Wikipedia pageimages answer (formatversion=2) with the given pages. */
+const wikiPages = (pages: unknown[]) => asJson({ batchcomplete: true, query: { pages } });
+
+const isFetchTo = (prefix: string) => (call: Parameters<typeof fetch>) =>
+	String(call[0]).startsWith(prefix);
+
+describe('Forkue', () => {
+	it('maps search results, skipping bad slugs and keeping the first of a duplicate name', async () => {
+		const fetchImpl = routes({
+			...QUIET_ROUTES,
+			'https://forkue.com/api/v1/recipes?': () => asJson(forkueSearch)
+		});
+		const result = await searchRecipes('butter chicken', { fetchImpl });
+		// TextualChef's Butter Chicken has the same name, so only Forkue's is listed.
+		expect(result.items).toEqual([
+			{
+				id: 'forkue:butter-chicken',
+				source: 'forkue',
+				name: 'Butter Chicken',
+				category: 'Dinner',
+				cuisine: 'Indian',
+				proxyImageUrl: null
+			}
+		]);
+	});
+
+	it('builds the detail from the recipe card and the method from its markdown page', async () => {
+		const fetchImpl = routes({
+			'https://forkue.com/open/v1/recipes/butter-chicken.json': () => asJson(forkueCard),
+			'https://forkue.com/recipe/butter-chicken/index.md': () =>
+				new Response(forkueMarkdown, { headers: { 'content-type': 'text/markdown' } })
+		});
+		const result = await getRecipeDetail('forkue:butter-chicken', { fetchImpl });
+		expect(result).toEqual({
+			ok: true,
+			value: {
+				id: 'forkue:butter-chicken',
+				source: 'forkue',
+				name: 'Butter Chicken',
+				label: 'Indian',
+				ingredients: ['chicken thighs', 'plain yogurt', 'garlic'],
+				ingredientLines: forkueCard.ingredients,
+				notes: `Ingredients:\n- ${forkueCard.ingredients.join('\n- ')}`,
+				steps: [
+					'Combine the yogurt and half the garlic. Coat the chicken.',
+					'Sear in two batches for 4 minutes per batch.',
+					'Simmer for 10 minutes until the chicken reaches 165°F (74°C).'
+				],
+				links: [
+					{ url: 'https://forkue.com/recipe/butter-chicken/', label: 'Forkue (CC BY 4.0)' },
+					{
+						url: 'https://commons.wikimedia.org/wiki/File:Chicken_makhani.jpg',
+						label: `Photo: ${forkueCard.image.credit}`.slice(0, MENU_LIMITS.linkLabel).trim()
+					}
+				],
+				proxyImageUrl: proxied(FORKUE_IMG)
+			}
+		});
+		// It has a photo, so Wikipedia is never asked.
+		expect(fetchImpl).toHaveBeenCalledTimes(2);
+		for (const [, init] of fetchImpl.mock.calls) {
+			expect(init?.redirect).toBe('manual');
+			expect(new Headers(init?.headers).get('user-agent')).toBe(USER_AGENT);
+		}
+	});
+
+	it('falls back to the thumb, and keeps the recipe when the markdown page fails', async () => {
+		const card = { ...forkueCard, image: { url: 'https://evil.test/x.webp', thumb: FORKUE_THUMB } };
+		const fetchImpl = routes({
+			'https://forkue.com/open/v1/': () => asJson(card),
+			'https://forkue.com/recipe/': () => new Response('down', { status: 503 })
+		});
+		const result = await getRecipeDetail('forkue:butter-chicken', { fetchImpl });
+		if (!result.ok) throw new Error('expected a recipe');
+		expect(result.value.proxyImageUrl).toBe(proxied(FORKUE_THUMB));
+		expect(result.value.steps).toEqual([]);
+		expect(result.value.links).toEqual([
+			{ url: 'https://forkue.com/recipe/butter-chicken/', label: 'Forkue (CC BY 4.0)' }
+		]);
+	});
+
+	it('maps a missing card to 404 and a redirect to 502', async () => {
+		const missing = routes({
+			'https://forkue.com/open/v1/': () => new Response('<!doctype html>', { status: 404 }),
+			'https://forkue.com/recipe/': () => new Response('<!doctype html>', { status: 404 })
+		});
+		expect((await getRecipeDetail('forkue:nope', { fetchImpl: missing })).ok).toBe(false);
+		expect(
+			(await handleRecipeDetail(params({ id: 'forkue:nope-2' }), { fetchImpl: missing })).status
+		).toBe(404);
+		const moved = vi.fn<typeof fetch>(
+			async () => new Response(null, { status: 301, headers: { location: 'https://evil.test/' } })
+		);
+		expect(
+			(await handleRecipeDetail(params({ id: 'forkue:moved' }), { fetchImpl: moved })).status
+		).toBe(502);
+	});
+});
+
+describe('TextualChef', () => {
+	const indexCalls = (fetchImpl: ReturnType<typeof routes>) =>
+		fetchImpl.mock.calls.filter(isFetchTo('https://textualchef.com/recipes.json')).length;
+
+	it('searches a trimmed index by name, cuisine and main ingredient, ignoring accents', async () => {
+		const fetchImpl = routes(QUIET_ROUTES);
+		const banhMi = await searchRecipes('bánh mì', { fetchImpl });
+		expect(banhMi.items).toEqual([
+			{
+				id: 'textualchef:banh-mi',
+				source: 'textualchef',
+				name: 'Banh Mi',
+				category: 'Lunch',
+				cuisine: 'Vietnamese',
+				proxyImageUrl: null
+			},
+			{
+				id: 'textualchef:banh-mi-thit-nuong',
+				source: 'textualchef',
+				name: 'Banh Mi Thit Nuong',
+				category: 'Dinner',
+				cuisine: 'Vietnamese',
+				proxyImageUrl: null
+			}
+		]);
+		const korean = await searchRecipes('korean', { fetchImpl });
+		expect(korean.items.map((item) => item.id)).toEqual(['textualchef:bulgogi']);
+		const beef = await searchRecipes('Beef', { fetchImpl });
+		expect(beef.items.map((item) => item.id)).toEqual(['textualchef:bulgogi']);
+		// The bad slug never makes it into the index.
+		expect((await searchRecipes('ignored', { fetchImpl })).items).toEqual([]);
+		expect(indexCalls(fetchImpl)).toBe(1);
+	});
+
+	it('downloads the index once for concurrent searches', async () => {
+		let release: (response: Response) => void = () => {};
+		const fetchImpl = routes({
+			...QUIET_ROUTES,
+			'https://textualchef.com/recipes.json': () =>
+				new Promise<Response>((resolve) => (release = resolve))
+		});
+		const first = searchRecipes('banh mi', { fetchImpl });
+		const second = searchRecipes('bulgogi', { fetchImpl });
+		await vi.waitFor(() => expect(indexCalls(fetchImpl)).toBe(1));
+		release(asJson(chefIndex));
+		const [a, b] = await Promise.all([first, second]);
+		expect(a.items.map((item) => item.id)).toContain('textualchef:banh-mi');
+		expect(b.items.map((item) => item.id)).toEqual(['textualchef:bulgogi']);
+		expect(indexCalls(fetchImpl)).toBe(1);
+	});
+
+	it('keeps the index for six hours, and forgets it on reset', async () => {
+		const fetchImpl = routes(SEARCH_ROUTES);
+		let clock = 0;
+		await searchRecipes('banh mi', { fetchImpl, now: () => clock });
+		clock = RECIPE_LIMITS.indexTtlMs - 1;
+		await searchRecipes('bulgogi', { fetchImpl, now: () => clock });
+		expect(indexCalls(fetchImpl)).toBe(1);
+		clock = RECIPE_LIMITS.indexTtlMs;
+		await searchRecipes('korean', { fetchImpl, now: () => clock });
+		expect(indexCalls(fetchImpl)).toBe(2);
+		resetRecipeState();
+		await searchRecipes('korean', { fetchImpl, now: () => clock });
+		expect(indexCalls(fetchImpl)).toBe(3);
+	});
+
+	it('waits a minute before asking again after a failed download', async () => {
+		let down = true;
+		const fetchImpl = routes({
+			...QUIET_ROUTES,
+			'https://textualchef.com/recipes.json': () =>
+				down ? new Response('busy', { status: 503 }) : asJson(chefIndex)
+		});
+		let clock = 0;
+		const first = await searchRecipes('bulgogi', { fetchImpl, now: () => clock });
+		expect(first.items).toEqual([]);
+		await searchRecipes('korean', { fetchImpl, now: () => clock });
+		expect(indexCalls(fetchImpl)).toBe(1);
+		down = false;
+		clock = RECIPE_LIMITS.indexRetryMs;
+		const later = await searchRecipes('beef', { fetchImpl, now: () => clock });
+		expect(later.items.map((item) => item.id)).toEqual(['textualchef:bulgogi']);
+		expect(indexCalls(fetchImpl)).toBe(2);
+	});
+
+	it('answers with the other sources when the index is slow', async () => {
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+		try {
+			const fetchImpl = routes({
+				...SEARCH_ROUTES,
+				'https://textualchef.com/recipes.json': () => new Promise<Response>(() => {})
+			});
+			const pending = searchRecipes('carbonara', { fetchImpl });
+			await vi.advanceTimersByTimeAsync(RECIPE_LIMITS.searchTimeoutMs);
+			const result = await pending;
+			expect(result.items.map((item) => item.id)).toEqual([
+				'api4meal:77',
+				'mealdb:52982',
+				'api4meal:78'
+			]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it('parses the markdown recipe and borrows a Wikipedia photo', async () => {
+		const fetchImpl = routes({
+			'https://textualchef.com/recipes/banh-mi/recipe.md': () =>
+				new Response(chefMarkdown, { headers: { 'content-type': 'text/markdown; charset=utf-8' } }),
+			'https://en.wikipedia.org/w/api.php?': () =>
+				wikiPages([{ pageid: 857888, title: 'Bánh mì', index: 1, thumbnail: { source: WIKI_IMG } }])
+		});
+		const result = await getRecipeDetail('textualchef:banh-mi', { fetchImpl });
+		const lines = [
+			'1 lb pork shoulder, thinly sliced',
+			'2 tbsp fish sauce',
+			'1 carrot, julienned',
+			'1/2 cup rice vinegar'
+		];
+		expect(result).toEqual({
+			ok: true,
+			value: {
+				id: 'textualchef:banh-mi',
+				source: 'textualchef',
+				name: 'Banh Mi',
+				label: 'Vietnamese',
+				ingredients: ['pork shoulder', 'fish sauce', 'carrot', 'rice vinegar'],
+				ingredientLines: lines,
+				notes: `Ingredients:\n- ${lines.join('\n- ')}`,
+				steps: [
+					'Marinate the pork in the fish sauce for 30 minutes.',
+					'Toss the carrot with the rice vinegar and set aside.',
+					'Sear the pork, then build the sandwiches.'
+				],
+				links: [
+					{ url: 'https://textualchef.com/recipes/banh-mi/', label: 'TextualChef' },
+					{ url: 'https://en.wikipedia.org/?curid=857888', label: 'Photo: Wikipedia' }
+				],
+				proxyImageUrl: proxied(WIKI_IMG)
+			}
+		});
+		const wiki = fetchImpl.mock.calls.find(isFetchTo('https://en.wikipedia.org/'));
+		expect(String(wiki?.[0])).toContain('gsrsearch=Banh%20Mi');
+		expect(String(wiki?.[0])).toContain('prop=pageimages');
+		expect(wiki?.[1]?.redirect).toBe('manual');
+		expect(new Headers(wiki?.[1]?.headers).get('user-agent')).toBe(USER_AGENT);
+	});
+
+	it('maps a missing or non-recipe page to 404', async () => {
+		const missing = routes({
+			'https://textualchef.com/': () => new Response('not found', { status: 404 })
+		});
+		expect(
+			(await handleRecipeDetail(params({ id: 'textualchef:nope' }), { fetchImpl: missing })).status
+		).toBe(404);
+		const html = routes({
+			'https://textualchef.com/': () =>
+				new Response('<!doctype html><p>hello</p>', { headers: { 'content-type': 'text/html' } })
+		});
+		expect(
+			(await handleRecipeDetail(params({ id: 'textualchef:html' }), { fetchImpl: html })).status
+		).toBe(404);
+		const moved = routes({
+			'https://textualchef.com/': () =>
+				new Response(null, { status: 302, headers: { location: 'https://evil.test/' } })
+		});
+		expect(
+			(await handleRecipeDetail(params({ id: 'textualchef:moved' }), { fetchImpl: moved })).status
+		).toBe(502);
+	});
+
+	it('reads list items section by section', () => {
+		expect(markdownList(chefMarkdown, /^ingredients$/i)).toHaveLength(4);
+		expect(markdownList(chefMarkdown, /^questions$/i)).toEqual(['Not a step.']);
+		expect(
+			markdownList('## Steps\n* **Boil** `water`\n2) Add ![x](y.png)salt\nprose', /^steps$/i)
+		).toEqual(['Boil water', 'Add xsalt']);
+		expect(markdownList('no sections here\n- item', /^steps$/i)).toEqual([]);
+	});
+});
+
+describe('Wikipedia photo fallback', () => {
+	it('takes the best-ranked article that shares a word with the dish', async () => {
+		const fetchImpl = routes({
+			'https://en.wikipedia.org/': () =>
+				wikiPages([
+					{ pageid: 1, title: 'Taco', index: 3, thumbnail: { source: WIKI_THUMB } },
+					{ pageid: 2, title: 'Birria', index: 2, thumbnail: { source: WIKI_THUMB } },
+					{ pageid: 3, title: 'Quesabirria', index: 1, thumbnail: { source: WIKI_IMG } },
+					{
+						pageid: 4,
+						title: 'Birria tacos',
+						index: 0,
+						thumbnail: { source: 'https://evil.test/a.jpg' }
+					},
+					{ pageid: 5, title: 'Birria stew', index: 0 }
+				])
+		});
+		expect(await wikipediaPhoto('Birria Tacos', fetchImpl)).toEqual({
+			proxyImageUrl: proxied(WIKI_THUMB),
+			page: 'https://en.wikipedia.org/?curid=2'
+		});
+	});
+
+	it('reads the older keyed page shape too', async () => {
+		const fetchImpl = routes({
+			'https://en.wikipedia.org/': () =>
+				asJson({
+					query: {
+						pages: {
+							'857888': {
+								pageid: 857888,
+								title: 'Bánh mì',
+								index: 1,
+								thumbnail: { source: WIKI_IMG }
+							}
+						}
+					}
+				})
+		});
+		expect((await wikipediaPhoto('Banh Mi', fetchImpl))?.proxyImageUrl).toBe(proxied(WIKI_IMG));
+	});
+
+	it.each([
+		['throws', () => Promise.reject(new TypeError('offline'))],
+		['times out', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))],
+		['fails', () => Promise.resolve(new Response('x', { status: 500 }))],
+		[
+			'redirects',
+			() =>
+				Promise.resolve(
+					new Response(null, { status: 302, headers: { location: 'https://evil.test/' } })
+				)
+		],
+		['sends junk', () => Promise.resolve(new Response('not json'))],
+		['has no image', () => Promise.resolve(wikiPages([{ pageid: 9, title: 'Banh Mi', index: 1 }]))]
+	])('keeps the recipe without a photo when Wikipedia %s', async (_, answer) => {
+		const fetchImpl = routes({
+			'https://textualchef.com/recipes/banh-mi/recipe.md': () => new Response(chefMarkdown),
+			'https://en.wikipedia.org/': answer
+		});
+		const result = await getRecipeDetail('textualchef:banh-mi', { fetchImpl });
+		if (!result.ok) throw new Error('expected a recipe');
+		expect(result.value.proxyImageUrl).toBeNull();
+		expect(result.value.links).toEqual([
+			{ url: 'https://textualchef.com/recipes/banh-mi/', label: 'TextualChef' }
+		]);
+		expect(result.value.steps).toHaveLength(3);
+	});
+
+	it('asks with a short timeout', async () => {
+		const fetchImpl = routes({ 'https://en.wikipedia.org/': () => wikiPages([]) });
+		expect(await wikipediaPhoto('Pho', fetchImpl)).toBeNull();
+		expect(fetchImpl.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+		expect(RECIPE_LIMITS.photoTimeoutMs).toBeLessThanOrEqual(3000);
+	});
+});
+
 describe('image proxy', () => {
 	const image = (
 		type: string,
@@ -485,6 +1025,27 @@ describe('image proxy', () => {
 			expect((await get(url, fetchImpl)).status).toBe(400);
 		}
 		expect(fetchImpl).not.toHaveBeenCalled();
+	});
+
+	it('fetches every allowlisted host with a descriptive User-Agent', async () => {
+		for (const url of [MEALDB_IMG, API4MEAL_IMG, FORKUE_IMG, WIKI_IMG, WIKI_THUMB]) {
+			const fetchImpl = vi.fn<typeof fetch>(async () => image('image/webp'));
+			expect((await get(url, fetchImpl)).status).toBe(200);
+			const [target, init] = fetchImpl.mock.calls[0];
+			expect(target).toBe(new URL(url).href);
+			expect(new Headers(init?.headers).get('user-agent')).toBe(USER_AGENT);
+			expect(init?.redirect).toBe('manual');
+		}
+	});
+
+	it('cancels the body it refuses', async () => {
+		const cancel = vi.fn();
+		const body = new ReadableStream<Uint8Array>({ cancel });
+		const fetchImpl = vi.fn<typeof fetch>(
+			async () => new Response(body, { headers: { 'content-type': 'text/html' } })
+		);
+		expect((await get(WIKI_THUMB, fetchImpl)).status).toBe(415);
+		expect(cancel).toHaveBeenCalled();
 	});
 
 	it('refuses redirects', async () => {
