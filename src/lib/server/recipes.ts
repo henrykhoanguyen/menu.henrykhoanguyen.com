@@ -192,7 +192,7 @@ function upstream(
 }
 
 /** Lets go of a body that won't be read, so the connection isn't held open. */
-async function discard(response: Response): Promise<void> {
+export async function discard(response: Response): Promise<void> {
 	await response.body?.cancel().catch(() => {});
 }
 
@@ -943,10 +943,14 @@ export async function handleRecipeDetail(
 
 // --- Image proxy ------------------------------------------------------------
 
-/** Reads at most `limit` bytes of `body`, or null once it goes over. */
-async function readCapped(
+/**
+ * Reads at most `limit` bytes of `body`. Once it goes over, the rest is
+ * cancelled and the result is null, or the first `limit` bytes with `truncate`.
+ */
+export async function readCapped(
 	body: ReadableStream<Uint8Array>,
-	limit: number
+	limit: number,
+	truncate = false
 ): Promise<Uint8Array<ArrayBuffer> | null> {
 	const reader = body.getReader();
 	const chunks: Uint8Array[] = [];
@@ -954,12 +958,15 @@ async function readCapped(
 	for (;;) {
 		const { done, value } = await reader.read();
 		if (done) break;
-		total += value.byteLength;
-		if (total > limit) {
+		const over = total + value.byteLength > limit;
+		if (over) {
 			await reader.cancel().catch(() => {});
-			return null;
+			if (!truncate) return null;
 		}
-		chunks.push(value);
+		const chunk = over ? value.subarray(0, limit - total) : value;
+		total += chunk.byteLength;
+		chunks.push(chunk);
+		if (over) break;
 	}
 	const bytes = new Uint8Array(new ArrayBuffer(total));
 	let offset = 0;

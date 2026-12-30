@@ -1,15 +1,18 @@
-// Helpers that fill the add-dish form for you: a recipe lookup, and an opt-in
-// read of the dish's own photos. Either gives a draft that is merged into the
-// form, every field still editable, with the previous values kept for Undo.
+// Helpers that fill the add-dish form for you: a recipe lookup, an import from a
+// link or pasted text, and an opt-in read of the dish's own photos. Each gives a
+// draft that is merged into the form, every field still editable, with the
+// previous values kept for Undo.
 
 import { api, type ApiResult } from '$lib/api';
-import { MENU_LIMITS, checkLinkUrl, normalizeTagList } from '$lib/menu';
+import { SLOT_LABELS } from '$lib/calendar';
+import { MENU_LIMITS, checkLinkUrl, normalizeTagList, shortHost } from '$lib/menu';
 import type { InferredDish } from '$lib/server/infer';
+import type { ImportReply, ImportedRecipe } from '$lib/server/recipe-import';
 import type { RecipeDetail, RecipeSearch, RecipeSummary } from '$lib/server/recipes';
 import { fetchPhoto } from './dishes';
 import { compressImage } from './image';
 
-export type { InferredDish, RecipeDetail, RecipeSearch, RecipeSummary };
+export type { ImportedRecipe, InferredDish, RecipeDetail, RecipeSearch, RecipeSummary };
 
 /** Base64 characters the server accepts per photo (INFER_LIMITS.imageChars). */
 export const INFER_IMAGE_CHARS = 600_000;
@@ -33,12 +36,30 @@ export const inferDishFromPhotos = (
 ): Promise<ApiResult<InferredDish>> =>
 	api<InferredDish>('/api/dishes/infer', { method: 'POST', body: { images }, signal });
 
+/** Reads a recipe from a link, or from pasted text (with the link it came from). */
+export const importRecipe = (
+	source: { url: string } | { text: string; sourceUrl?: string },
+	signal?: AbortSignal
+): Promise<ApiResult<ImportReply>> =>
+	api<ImportReply>('/api/recipes/import', { method: 'POST', body: source, signal });
+
 /** Downloads a recipe photo through the same-origin proxy, and nowhere else. */
 export async function fetchRecipeImage(proxyImageUrl: string): Promise<Blob> {
 	if (!proxyImageUrl.startsWith(RECIPE_IMAGE_PATH)) {
 		throw new Error('That recipe photo can’t be loaded.');
 	}
 	return fetchPhoto(proxyImageUrl);
+}
+
+/** The imported cover as a file; decoded here because the CSP bars fetching data URLs. */
+export function importedPhoto(recipe: ImportedRecipe): Blob | null {
+	const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(recipe.photoDataUrl ?? '');
+	if (!match) return null;
+	try {
+		return new Blob([Uint8Array.from(atob(match[2]), (c) => c.charCodeAt(0))], { type: match[1] });
+	} catch {
+		return null;
+	}
 }
 
 // --- Photos for inference ---------------------------------------------------------
@@ -90,7 +111,28 @@ export type AssistDraft = {
 	ingredientLines: readonly string[];
 	steps: readonly string[];
 	links?: ReadonlyArray<{ url: string; label: string }>;
+	/** Used only when the form has no notes of its own. */
+	notes?: string;
 };
+
+/**
+ * An imported recipe as a draft: its meal becomes the label, its cuisines join
+ * the tags (first, so a long ingredient list can't push them out) and its page
+ * is kept as a link.
+ */
+export function importToDraft(recipe: ImportedRecipe): AssistDraft {
+	const { name, ingredients, ingredientLines, steps, mealType, cuisines, notes, sourceUrl } =
+		recipe;
+	return {
+		name,
+		label: mealType ? SLOT_LABELS[mealType] : '',
+		ingredients: [...cuisines, ...ingredients],
+		ingredientLines,
+		steps,
+		notes,
+		links: sourceUrl ? [{ url: sourceUrl, label: shortHost(new URL(sourceUrl).origin) }] : []
+	};
+}
 
 /** The form's text fields, as plain values. */
 export type FormFields = {
@@ -154,7 +196,10 @@ export function mergeDraftIntoForm(form: FormFields, draft: AssistDraft): FormFi
 		name: clip(draft.name, MENU_LIMITS.name) || form.name,
 		label: clip(draft.label, MENU_LIMITS.label) || form.label,
 		tags: tags.length ? tags : [...form.tags],
-		notes: formatIngredientsNote(draft.ingredientLines, form.notes),
+		notes: formatIngredientsNote(
+			draft.ingredientLines,
+			form.notes.trim() ? form.notes : (draft.notes ?? '')
+		),
 		steps: steps.length ? steps : [...form.steps],
 		links
 	};
