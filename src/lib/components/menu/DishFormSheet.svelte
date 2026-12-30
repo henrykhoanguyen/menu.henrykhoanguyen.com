@@ -4,19 +4,22 @@
 	// A cover photo is framed on its plate first; the original file is kept so
 	// re-framing always crops from the full photo, never from an earlier crop.
 	// A food cutout made while framing is kept too, and uploads with its alpha.
-	// A recipe lookup, or an opt-in read of the photos, can fill the fields in;
+	// A recipe lookup or import, or an opt-in read of the photos, can fill the fields in;
 	// the values they replace are kept so one tap undoes it.
 	// Mount it fresh for each use: the form reads `dish` once.
 	import { onDestroy, untrack } from 'svelte';
 	import FormAlert from '$lib/components/FormAlert.svelte';
 	import TextField from '$lib/components/TextField.svelte';
 	import {
+		importToDraft,
+		importedPhoto,
 		inferDishFromPhotos,
 		mergeDraftIntoForm,
 		photoSetFingerprint,
 		preparePhotoForInfer,
 		type AssistDraft,
 		type FormFields,
+		type ImportedRecipe,
 		type RecipeDetail
 	} from '$lib/client/assist';
 	import {
@@ -42,6 +45,7 @@
 	import DishSearchBox from './DishSearchBox.svelte';
 	import PhotoCropSheet from './PhotoCropSheet.svelte';
 	import PlatePicker from './PlatePicker.svelte';
+	import RecipeImportBox from './RecipeImportBox.svelte';
 	import Sheet from './Sheet.svelte';
 
 	let {
@@ -370,12 +374,27 @@
 		assistNote = null;
 	}
 
-	async function useRecipe(detail: RecipeDetail, image: Blob | null) {
+	function useRecipe(detail: RecipeDetail, image: Blob | null) {
+		const missing = detail.proxyImageUrl
+			? 'The recipe’s photo didn’t load. You can add your own.'
+			: null;
+		return fillWithPhoto(detail, detail.name, image, missing);
+	}
+
+	const useImport = (recipe: ImportedRecipe) =>
+		fillWithPhoto(importToDraft(recipe), recipe.name, importedPhoto(recipe), null);
+
+	/** Fills the form and makes `image` the cover, or shows `missing` without one. */
+	async function fillWithPhoto(
+		draft: AssistDraft,
+		from: string,
+		image: Blob | null,
+		missing: string | null
+	) {
 		assistNote = inferError = photoError = null;
-		const before = fill(detail, detail.name);
+		const before = fill(draft, from);
 		if (!image) {
-			if (detail.proxyImageUrl)
-				assistNote = 'The recipe’s photo didn’t load. You can add your own.';
+			assistNote = missing;
 			return;
 		}
 		const item = await prepare(image);
@@ -575,6 +594,7 @@
 
 		{#if lookingUp}
 			<DishSearchBox onselect={useRecipe} disabled={saving} />
+			<RecipeImportBox onimport={useImport} disabled={saving} />
 		{:else}
 			<button
 				type="button"
@@ -582,7 +602,7 @@
 				class={[quietButton, 'justify-self-start']}
 			>
 				{@render icon('M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm9 2-4-4')}
-				Look up a recipe
+				Look up or import a recipe
 			</button>
 		{/if}
 
