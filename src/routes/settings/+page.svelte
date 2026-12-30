@@ -2,6 +2,9 @@
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { api } from '$lib/api';
+	import { backupFilename } from '$lib/backup';
+	import FormAlert from '$lib/components/FormAlert.svelte';
 	import HouseholdCard from '$lib/components/HouseholdCard.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import {
@@ -12,6 +15,7 @@
 		currentTheme,
 		type ThemeId
 	} from '$lib/theme';
+	import type { HouseholdExport } from '$lib/server/export';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -25,6 +29,28 @@
 	function choose(id: ThemeId) {
 		selected = id;
 		applyTheme(id);
+	}
+
+	let exporting = $state(false);
+	let exportError = $state<string | null>(null);
+
+	async function downloadBackup() {
+		exporting = true;
+		exportError = null;
+		const result = await api<HouseholdExport>('/api/household/export');
+		exporting = false;
+		if (!result.ok) {
+			exportError = result.error;
+			return;
+		}
+		const file = new Blob([JSON.stringify(result.data, null, 2)], { type: 'application/json' });
+		const url = URL.createObjectURL(file);
+		const link = document.createElement('a');
+		link.href = url;
+		link.download = backupFilename(result.data.exportedAt);
+		link.click();
+		// Safari can still be reading the file after the click returns.
+		setTimeout(() => URL.revokeObjectURL(url), 60_000);
 	}
 </script>
 
@@ -63,6 +89,26 @@
 
 {#if page.data.user}
 	<HouseholdCard user={page.data.user} household={data.household} />
+
+	<section class="mt-3 rounded-card bg-surface p-4 shadow-plate" aria-labelledby="backup-heading">
+		<h2 id="backup-heading" class="mb-2 text-xs font-medium tracking-[0.14em] text-muted uppercase">
+			Backup & export
+		</h2>
+		<p class="text-sm leading-relaxed text-ink">
+			Save your household’s dishes and meal history as a file. Photos aren’t included.
+		</p>
+		<div class="mt-4 grid gap-3">
+			<button
+				type="button"
+				onclick={downloadBackup}
+				disabled={exporting}
+				class="inline-flex min-h-touch items-center justify-center rounded-full border-2 border-accent px-6 text-sm font-semibold text-ink transition-transform duration-150 ease-settle active:scale-[0.97] disabled:cursor-progress disabled:opacity-60"
+			>
+				{exporting ? 'Preparing backup…' : 'Download backup (JSON)'}
+			</button>
+			<FormAlert message={exportError} />
+		</div>
+	</section>
 {/if}
 
 <a
