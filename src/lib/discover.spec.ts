@@ -7,6 +7,7 @@ import {
 	filterDiscoverPosts,
 	formatShoppingListText,
 	getDiscoverPost,
+	likerNames,
 	type DiscoverPostState
 } from './discover';
 import { MENU_LIMITS, cleanTag } from './menu';
@@ -81,6 +82,17 @@ describe('buildSavedEntries', () => {
 			['street-tacos', false],
 			['shoyu-ramen', false]
 		]);
+	});
+});
+
+describe('likerNames', () => {
+	it('puts this member first', () => {
+		const likedBy = [
+			{ id: 'a', name: 'Robin' },
+			{ id: 'b', name: 'Sam' }
+		];
+		expect(likerNames(likedBy, 'b')).toBe('you and Robin');
+		expect(likerNames(likedBy, null)).toBe('Robin and Sam');
 	});
 });
 

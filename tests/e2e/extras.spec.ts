@@ -26,6 +26,7 @@ test('picks a dish, spins again, and logs it for today', async ({ page, request 
 	const names = [first.name, second.name];
 
 	await gotoReady(page, '/pick');
+	await page.getByRole('button', { name: 'Spin', exact: true }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'What to cook' })).toBeVisible();
 	await page
 		.getByRole('group', { name: 'Filter by label' })
@@ -71,6 +72,7 @@ test('narrows the pick, recovers from no matches, and opens the recipe', async (
 	await addDish(request, { name: `${t} Ramen`, label: `Lonely ${t}`, tags: [`only-${t}`] });
 	await addDish(request, { name: `${t} Salad`, label: `Other ${t}` });
 	await gotoReady(page, '/pick');
+	await page.getByRole('button', { name: 'Spin', exact: true }).click();
 	const labels = page.getByRole('group', { name: 'Filter by label' });
 
 	await page.getByLabel('Ingredient').selectOption(`only-${t}`);

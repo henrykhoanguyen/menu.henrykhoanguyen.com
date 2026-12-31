@@ -52,6 +52,19 @@ export function pngSize(bytes: Buffer): { width: number; height: number } {
 	return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
+/**
+ * Serves the Pick feed's posters locally and leaves its videos empty, which
+ * makes the cards fall back to their posters. Nothing waits on the video host.
+ */
+export async function stubDiscoverMedia(page: Page) {
+	const poster = makePng(72, 128);
+	await page.route('**/api/discover/media/**', (route) =>
+		route.request().url().includes('kind=poster')
+			? route.fulfill({ contentType: 'image/png', body: poster })
+			: route.fulfill({ contentType: 'video/mp4', body: '' })
+	);
+}
+
 /** A real RGB PNG photo stand-in: a warm diagonal gradient the browser can decode. */
 export function makePng(width: number, height: number): Buffer {
 	const chunk = (type: string, data: Buffer) => {

@@ -23,6 +23,7 @@
 		meal = null,
 		initialDate,
 		initialSlot,
+		initialDishId = null,
 		dishes,
 		today,
 		maxDate,
@@ -33,6 +34,8 @@
 		meal?: MealLog | null;
 		initialDate: string;
 		initialSlot: MealSlot;
+		/** The dish a new meal starts with. */
+		initialDishId?: string | null;
 		dishes: DishOption[];
 		today: string;
 		maxDate: string;
@@ -50,12 +53,13 @@
 	const seed = untrack(() => ({
 		meal,
 		date: meal?.mealDate ?? initialDate,
-		slot: meal?.slot ?? initialSlot
+		slot: meal?.slot ?? initialSlot,
+		dishId: meal ? (meal.dish?.id ?? null) : initialDishId
 	}));
 	let savedMeal = $state<MealLog | null>(seed.meal);
 	let date = $state(seed.date);
 	let slot = $state<MealSlot>(seed.slot);
-	let dishId = $state<string | null>(seed.meal?.dish?.id ?? null);
+	let dishId = $state<string | null>(seed.dishId);
 	let note = $state(seed.meal?.note ?? '');
 	let photos = $state<Photo[]>(seed.meal?.photos ?? []);
 	let pending = $state<Pending[]>([]);

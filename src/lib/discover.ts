@@ -359,6 +359,13 @@ export function buildSavedEntries(
 		);
 }
 
+/** "you and Robin": who likes a post, this member first. */
+export function likerNames(likedBy: readonly DiscoverLiker[], meId: string | null): string {
+	const others = likedBy.filter((liker) => liker.id !== meId).map((liker) => liker.name);
+	const names = others.length < likedBy.length ? ['you', ...others] : others;
+	return new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
+}
+
 // --- Shopping list ----------------------------------------------------------
 
 export type ShoppingItem = {

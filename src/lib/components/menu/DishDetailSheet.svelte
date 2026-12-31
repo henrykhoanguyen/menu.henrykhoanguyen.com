@@ -15,6 +15,7 @@
 	import { logDishNow } from '$lib/client/meals';
 	import { keepScreenAwake } from '$lib/client/wakelock';
 	import { cookStamp, linkText } from '$lib/menu';
+	import CookCheckItem from './CookCheckItem.svelte';
 	import DishPlate from './DishPlate.svelte';
 	import Sheet from './Sheet.svelte';
 
@@ -132,32 +133,6 @@
 		onchanged(result.data);
 	}
 </script>
-
-{#snippet checkItem(key: string, text: string, stepNumber?: number)}
-	<label
-		class="flex min-h-touch cursor-pointer items-start gap-3 rounded-xl px-2 py-2 transition-colors duration-150 hover:bg-bg"
-	>
-		<input
-			type="checkbox"
-			checked={checked.includes(key)}
-			onchange={() => toggleCheck(key)}
-			class="mt-1 size-6 shrink-0 accent-accent"
-		/>
-		{#if stepNumber}
-			<span class="font-display text-xl leading-relaxed text-muted" aria-hidden="true">
-				{stepNumber}.
-			</span>
-		{/if}
-		<span
-			class={[
-				'max-w-[65ch] min-w-0 text-xl leading-relaxed break-words whitespace-pre-line transition-colors duration-150',
-				checked.includes(key) ? 'text-muted line-through' : 'text-ink'
-			]}
-		>
-			{#if stepNumber}<span class="sr-only">{`Step ${stepNumber}: `}</span>{/if}{text}
-		</span>
-	</label>
-{/snippet}
 
 <Sheet {open} {onclose} labelledby="dish-detail-title">
 	{#if dish}
@@ -281,7 +256,13 @@
 					{#if cooking}
 						<ul class="-mx-2 grid gap-1">
 							{#each dish.tags as tag (tag)}
-								<li>{@render checkItem(`tag:${tag}`, tag)}</li>
+								<li>
+									<CookCheckItem
+										text={tag}
+										checked={checked.includes(`tag:${tag}`)}
+										ontoggle={() => toggleCheck(`tag:${tag}`)}
+									/>
+								</li>
 							{/each}
 						</ul>
 					{:else}
@@ -328,7 +309,14 @@
 					{#if cooking}
 						<ol class="-mx-2 grid gap-2">
 							{#each dish.steps as step, i (i)}
-								<li>{@render checkItem(`step:${i}:${step}`, step, i + 1)}</li>
+								<li>
+									<CookCheckItem
+										text={step}
+										stepNumber={i + 1}
+										checked={checked.includes(`step:${i}:${step}`)}
+										ontoggle={() => toggleCheck(`step:${i}:${step}`)}
+									/>
+								</li>
 							{/each}
 						</ol>
 					{:else}
