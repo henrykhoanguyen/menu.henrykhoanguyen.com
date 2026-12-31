@@ -108,6 +108,9 @@ describe('schema', () => {
 				'invites',
 				'meal_logs',
 				'photos',
+				'pick_likes',
+				'pick_promotions',
+				'pick_shop_checks',
 				'sessions',
 				'user_settings',
 				'users'
