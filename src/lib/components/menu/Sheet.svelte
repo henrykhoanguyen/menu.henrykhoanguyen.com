@@ -1,3 +1,8 @@
+<script lang="ts" module>
+	/** Sheets can stack; the page scrolls again once the last one closes. */
+	let openSheets = 0;
+</script>
+
 <script lang="ts">
 	// A bottom sheet on phones and a centred dialog on wider screens, built on
 	// the native modal <dialog>: it traps focus, closes on Escape, sits in the
@@ -32,10 +37,10 @@
 	$effect(() => {
 		if (!open) return;
 		const root = document.documentElement;
-		const previous = root.style.overflow;
+		openSheets++;
 		root.style.overflow = 'hidden';
 		return () => {
-			root.style.overflow = previous;
+			if (--openSheets === 0) root.style.overflow = '';
 		};
 	});
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { addDish, gotoReady, isMobile } from './helpers';
+import { addDish, gotoReady, isMobile, stubDiscoverMedia } from './helpers';
 
 // Layout, accessibility and runtime hygiene on every app page, on a narrow
 // phone (375x812) and a desktop (1280x800). Themes only swap colours, whose
@@ -64,6 +64,7 @@ test.beforeAll(async ({ request }) => {
 test('pages fit, have one h1 and run cleanly', async ({ page }, testInfo) => {
 	if (isMobile(testInfo)) await page.setViewportSize({ width: 375, height: 812 });
 	const problems = watch(page);
+	await stubDiscoverMedia(page);
 
 	for (const { path, h1 } of PAGES) {
 		await gotoReady(page, path);
@@ -87,6 +88,8 @@ test('pages fit, have one h1 and run cleanly', async ({ page }, testInfo) => {
 			const nav = document.querySelector('nav[aria-label="Primary"]')!.getBoundingClientRect();
 			const items = [...document.querySelectorAll('main *')].filter((el) => {
 				const box = el.getBoundingClientRect();
+				// The Pick feed scrolls inside its deck; the deck itself still counts.
+				if (el.parentElement?.closest('[data-testid="discover-deck"]')) return false;
 				return box.height > 0 && getComputedStyle(el).position !== 'fixed';
 			});
 			const bottom = Math.max(...items.map((el) => el.getBoundingClientRect().bottom));

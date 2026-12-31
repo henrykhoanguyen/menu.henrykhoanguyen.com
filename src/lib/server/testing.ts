@@ -188,10 +188,11 @@ export class TestR2 {
 		return stored ? this.describe(key, stored) : null;
 	}
 
-	async get(key: string) {
+	async get(key: string, options: { range?: { offset: number; length: number } } = {}) {
 		const stored = this.objects.get(key);
 		if (!stored) return null;
-		const bytes = stored.bytes.slice();
+		const { offset, length } = options.range ?? { offset: 0, length: stored.bytes.byteLength };
+		const bytes = stored.bytes.slice(offset, offset + length);
 		return {
 			...this.describe(key, stored),
 			body: new Blob([bytes]).stream(),
