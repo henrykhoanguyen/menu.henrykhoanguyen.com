@@ -3,7 +3,7 @@
 import { api } from '$lib/api';
 import type { DiscoverLikeResult, DiscoverState, PromoteResult } from '$lib/server/discover';
 
-export type { DiscoverLikeResult, DiscoverState, PromoteResult };
+export type { DiscoverState };
 
 export const getDiscover = () => api<DiscoverState>('/api/discover');
 

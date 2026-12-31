@@ -12,8 +12,6 @@ CREATE TABLE pick_likes (
 	PRIMARY KEY (household_id, post_id, user_id)
 );
 
-CREATE INDEX pick_likes_household_post ON pick_likes (household_id, post_id);
-
 -- One dish per post and household. Deleting the dish lets the post be promoted again.
 CREATE TABLE pick_promotions (
 	household_id TEXT NOT NULL REFERENCES households (id) ON DELETE CASCADE,

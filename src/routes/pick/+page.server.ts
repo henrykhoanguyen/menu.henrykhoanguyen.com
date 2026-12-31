@@ -7,7 +7,6 @@ import type { PageServerLoad } from './$types';
 const NO_LIKES: DiscoverState = {
 	posts: DISCOVER_POSTS,
 	saved: [],
-	matches: [],
 	shopChecks: [],
 	memberCount: 0
 };

@@ -31,8 +31,6 @@ export type DiscoverState = {
 	posts: readonly DiscoverPost[];
 	/** Every post someone in the household likes, matches first. */
 	saved: SavedEntry[];
-	/** The saved posts that two or more members like. */
-	matches: SavedEntry[];
 	/** Keys of the shopping list items that are checked off. */
 	shopChecks: string[];
 	memberCount: number;
@@ -81,11 +79,9 @@ export async function getDiscoverState(db: D1Database, user: SessionUser): Promi
 		byPost.set(like.post_id, state);
 	}
 
-	const saved = buildSavedEntries(DISCOVER_POSTS, [...byPost.values()]);
 	return {
 		posts: DISCOVER_POSTS,
-		saved,
-		matches: saved.filter((entry) => entry.isMatch),
+		saved: buildSavedEntries(DISCOVER_POSTS, [...byPost.values()]),
 		shopChecks: checks.map((row) => row.item_key),
 		memberCount: members.length
 	};

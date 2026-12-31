@@ -12,7 +12,6 @@
 		pause: 'M9 6v12M15 6v12',
 		check: 'M5 12.5l4.5 4.5L19 7.5'
 	};
-	export type PickIconName = keyof typeof PATHS;
 </script>
 
 <script lang="ts">
@@ -20,7 +19,7 @@
 		name,
 		filled = false,
 		class: className = 'size-5'
-	}: { name: PickIconName; filled?: boolean; class?: string } = $props();
+	}: { name: keyof typeof PATHS; filled?: boolean; class?: string } = $props();
 </script>
 
 <svg

@@ -218,10 +218,7 @@
 	{/key}
 	{#key hearts}
 		{#if hearts}
-			<span
-				class="burst pointer-events-none absolute inset-0 grid place-items-center text-accent"
-				data-testid="heart-burst"
-			>
+			<span class="burst pointer-events-none absolute inset-0 grid place-items-center text-accent">
 				<PickIcon name="heart" filled class="size-32" />
 			</span>
 		{/if}
